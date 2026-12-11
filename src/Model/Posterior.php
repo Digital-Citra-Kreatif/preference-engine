@@ -52,12 +52,16 @@ final readonly class Posterior
         $variances = [];
         $names = [];
 
+        $nonCoreVar = $settings->nonCorePriorVariance ?? $settings->priorVariance;
+
         foreach ($space->features() as $feature) {
             $names[] = $feature->name;
             $means[] = 0.0;
-            $variances[] = $feature->isBias
-                ? $settings->biasPriorVariance
-                : $settings->priorVariance;
+            $variances[] = match (true) {
+                $feature->isBias => $settings->biasPriorVariance,
+                $feature->core => $settings->priorVariance,
+                default => $nonCoreVar,
+            };
         }
 
         return new self($means, $variances, $names, $space->hash());

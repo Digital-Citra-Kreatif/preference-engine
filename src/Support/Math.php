@@ -121,9 +121,10 @@ final class Math
             return $sign * self::TWO_OVER_SQRT_PI * exp(-$x2) * $sum;
         }
 
-        // Continued fraction for erfc(ax): e^{-ax^2} / sqrt(pi) * 1 / (ax + 0.5 / (ax + 1.0 / (ax + ...)))
+        // Continued fraction for Gamma(0.5, x^2) / sqrt(pi)
+        $x2 = $ax * $ax;
         $tiny = 1e-30;
-        $b = $ax + 0.5;
+        $b = $x2 + 0.5;
         $c = 1.0 / $tiny;
         $d = 1.0 / $b;
         $h = $d;
@@ -148,7 +149,7 @@ final class Math
             }
         }
 
-        $erfc = exp(-$ax * $ax) * self::TWO_OVER_SQRT_PI * 0.5 * $h;
+        $erfc = exp(-$x2) * $ax * self::TWO_OVER_SQRT_PI * 0.5 * $h;
 
         return $sign * (1.0 - $erfc);
     }

@@ -14,6 +14,7 @@ final readonly class Settings
     public function __construct(
         // Model priors and updates (SPEC 8.3)
         public float $priorVariance = 1.0,
+        public ?float $nonCorePriorVariance = null,
         public float $biasPriorVariance = 1.0,
         public float $inheritVarianceFloor = 0.5,
         public float $likeWeight = 1.0,
@@ -53,8 +54,8 @@ final readonly class Settings
         public float $coreSettledShareThreshold = 0.80,
         public int $rollingAccuracyWindow = 15,
         public float $rollingAccuracyThreshold = 0.75,
-        public float $neutralMeanThreshold = 0.15,
-        public float $neutralStdThreshold = 0.55,
+        public float $neutralMeanThreshold = 0.35,
+        public float $neutralStdThreshold = 0.72,
         public int $mixedTasteMinSwipes = 50,
         public float $mixedTasteMaxAccuracy = 0.60,
         public float $meterSettledWeight = 0.65,
@@ -99,6 +100,9 @@ final readonly class Settings
     {
         return new self(
             priorVariance: self::floatVal($values, 'priorVariance', 1.0),
+            nonCorePriorVariance: isset($values['nonCorePriorVariance']) && (is_int($values['nonCorePriorVariance']) || is_float($values['nonCorePriorVariance']))
+                ? (float) $values['nonCorePriorVariance']
+                : null,
             biasPriorVariance: self::floatVal($values, 'biasPriorVariance', 1.0),
             inheritVarianceFloor: self::floatVal($values, 'inheritVarianceFloor', 0.5),
             likeWeight: self::floatVal($values, 'likeWeight', 1.0),
@@ -132,8 +136,8 @@ final readonly class Settings
             coreSettledShareThreshold: self::floatVal($values, 'coreSettledShareThreshold', 0.80),
             rollingAccuracyWindow: self::intVal($values, 'rollingAccuracyWindow', 15),
             rollingAccuracyThreshold: self::floatVal($values, 'rollingAccuracyThreshold', 0.75),
-            neutralMeanThreshold: self::floatVal($values, 'neutralMeanThreshold', 0.15),
-            neutralStdThreshold: self::floatVal($values, 'neutralStdThreshold', 0.55),
+            neutralMeanThreshold: self::floatVal($values, 'neutralMeanThreshold', 0.35),
+            neutralStdThreshold: self::floatVal($values, 'neutralStdThreshold', 0.72),
             mixedTasteMinSwipes: self::intVal($values, 'mixedTasteMinSwipes', 50),
             mixedTasteMaxAccuracy: self::floatVal($values, 'mixedTasteMaxAccuracy', 0.60),
             meterSettledWeight: self::floatVal($values, 'meterSettledWeight', 0.65),
@@ -156,6 +160,7 @@ final readonly class Settings
     {
         return [
             'priorVariance' => $this->priorVariance,
+            'nonCorePriorVariance' => $this->nonCorePriorVariance,
             'biasPriorVariance' => $this->biasPriorVariance,
             'inheritVarianceFloor' => $this->inheritVarianceFloor,
             'likeWeight' => $this->likeWeight,

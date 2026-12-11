@@ -40,6 +40,7 @@ final readonly class Selector
     /**
      * @param  list<Item>  $candidates
      * @param  list<string|Item>  $seen
+     * @param  array<string, int>  $clusterAssignments  Optional precomputed item ID => cluster ID map for explore.
      * @return list<Item>
      */
     public function nextRound(
@@ -48,16 +49,18 @@ final readonly class Selector
         array $seen = [],
         ?SelectionPolicy $policy = null,
         ?Randomizer $rng = null,
+        array $clusterAssignments = [],
     ): array {
         return array_map(
             static fn (SelectedItem $s): Item => $s->item,
-            $this->nextRoundDetailed($posterior, $candidates, $seen, $policy, $rng),
+            $this->nextRoundDetailed($posterior, $candidates, $seen, $policy, $rng, $clusterAssignments),
         );
     }
 
     /**
      * @param  list<Item>  $candidates
      * @param  list<string|Item>  $seen
+     * @param  array<string, int>  $clusterAssignments  Optional precomputed item ID => cluster ID map for explore.
      * @return list<SelectedItem>
      */
     public function nextRoundDetailed(
@@ -66,6 +69,7 @@ final readonly class Selector
         array $seen = [],
         ?SelectionPolicy $policy = null,
         ?Randomizer $rng = null,
+        array $clusterAssignments = [],
     ): array {
         $policy ??= SelectionPolicy::fromSettings($this->settings);
         $rng ??= Math::deterministicRandomizer('selector-default');
@@ -117,6 +121,7 @@ final readonly class Selector
                 $pool,
                 $seenIds,
                 $rng,
+                $clusterAssignments,
             );
 
             foreach ($exploreCandidates as $item) {
@@ -248,6 +253,7 @@ final readonly class Selector
      * @param  list<Item>  $clusterSpaceItems
      * @param  list<Item>  $pool
      * @param  array<string, true>  $seenIds
+     * @param  array<string, int>  $precomputedAssignments
      * @return list<Item>
      */
     private function rankExploreCandidates(
@@ -255,15 +261,20 @@ final readonly class Selector
         array $pool,
         array $seenIds,
         Randomizer $rng,
+        array $precomputedAssignments = [],
     ): array {
-        $clustering = Clusterer::cluster(
-            $clusterSpaceItems,
-            $this->settings->exploreClusterCount,
-            $rng,
-            $this->settings->exploreClusterMaxIterations,
-        );
+        if ($precomputedAssignments !== []) {
+            $assignments = $precomputedAssignments;
+        } else {
+            $clustering = Clusterer::cluster(
+                $clusterSpaceItems,
+                $this->settings->exploreClusterCount,
+                $rng,
+                $this->settings->exploreClusterMaxIterations,
+            );
 
-        $assignments = $clustering['assignments'];
+            $assignments = $clustering['assignments'];
+        }
 
         if ($assignments === []) {
             /** @var list<Item> $shuffled */

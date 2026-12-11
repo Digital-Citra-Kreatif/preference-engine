@@ -1,0 +1,117 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__.'/../vendor/autoload.php';
+
+use TasteLab\PreferenceEngine\Config\Settings;
+use TasteLab\PreferenceEngine\Selection\CoreInformationGainAcquisition;
+use TasteLab\PreferenceEngine\Simulation\SimulationRunner;
+use TasteLab\PreferenceEngine\Simulation\SyntheticTaxonomy;
+
+$options = getopt('', [
+    'users:',
+    'items:',
+    'seed:',
+    'noise:',
+    'skips:',
+    'temp:',
+    'tuned',
+    'compare-policies',
+    'markdown',
+    'help',
+]);
+
+if (isset($options['help'])) {
+    echo <<<'TXT'
+Usage: bin/simulate [options]
+
+Options:
+  --users=50            Number of synthetic users to simulate
+  --items=2000          Number of synthetic items in library
+  --seed=sim-v1         Deterministic seed
+  --noise=0.05          Random verdict flip rate
+  --skips=0.05          Random skip rate
+  --temp=0.35           Logistic temperature
+  --tuned               Use §8.9 tuned Settings and CoreInformationGainAcquisition
+  --compare-policies    Run policy comparison table
+  --markdown            Output full Markdown report
+  --help                Show this help
+
+TXT;
+    exit(0);
+}
+
+$users = isset($options['users']) && is_string($options['users']) ? (int) $options['users'] : 50;
+$items = isset($options['items']) && is_string($options['items']) ? (int) $options['items'] : 2000;
+$seed = isset($options['seed']) && is_string($options['seed']) ? $options['seed'] : 'sim-v1';
+$noise = isset($options['noise']) && is_string($options['noise']) ? (float) $options['noise'] : 0.05;
+$skips = isset($options['skips']) && is_string($options['skips']) ? (float) $options['skips'] : 0.05;
+$temp = isset($options['temp']) && is_string($options['temp']) ? (float) $options['temp'] : 0.35;
+$tuned = isset($options['tuned']);
+$compare = isset($options['compare-policies']);
+$markdown = isset($options['markdown']);
+
+$settings = $tuned
+    ? new Settings(
+        priorVariance: 1.5,
+        nonCorePriorVariance: 0.15,
+        likeWeight: 2.0,
+        superLikeWeight: 4.0,
+        dislikeWeight: 2.0,
+        measuredScale: 0.25,
+        learnShare: 0.50,
+        confirmShare: 0.35,
+        exploreShare: 0.15,
+        neutralMeanThreshold: 0.45,
+        neutralStdThreshold: 0.68,
+    )
+    : Settings::defaults();
+
+$acquisition = $tuned ? new CoreInformationGainAcquisition(SyntheticTaxonomy::create()) : null;
+
+$runner = new SimulationRunner($settings);
+$report = $runner->run(
+    userCount: $users,
+    librarySize: $items,
+    seed: $seed,
+    temperature: $temp,
+    flipRate: $noise,
+    skipRate: $skips,
+    comparePolicies: $compare,
+    acquisition: $acquisition,
+    focusUnclearCore: $tuned,
+);
+
+if ($markdown) {
+    echo $report->toMarkdown();
+    exit(0);
+}
+
+echo sprintf(
+    "Mode: %s | Users: %d | Library: %d | Converged: %.1f%% | Median Swipes: %.1f (IQR %.1f-%.1f) | Top-5 Precision: %.1f%% | Rolling Acc: %.1f%%\n",
+    $tuned ? 'tuned' : 'spec-defaults',
+    $report->userCount,
+    $report->librarySize,
+    $report->convergenceRate * 100.0,
+    $report->medianSwipes,
+    $report->p25Swipes,
+    $report->p75Swipes,
+    $report->meanTop5Precision * 100.0,
+    $report->meanRollingAccuracy * 100.0,
+);
+
+if ($report->policyComparison !== []) {
+    echo "\nPolicy Comparison:\n";
+    foreach ($report->policyComparison as $row) {
+        echo sprintf(
+            "  %-32s conv=%5.1f%%  median=%4.1f  mean=%4.1f  top5=%5.1f%%\n",
+            $row['policy'],
+            $row['convergence_rate'] * 100.0,
+            $row['median_swipes'],
+            $row['mean_swipes'],
+            $row['mean_top5_precision'] * 100.0,
+        );
+    }
+}

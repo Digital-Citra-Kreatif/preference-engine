@@ -1,0 +1,99 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TasteLab\PreferenceEngine\Simulation;
+
+final readonly class SimulationReport
+{
+    /**
+     * @param  list<array{name: string, converged: bool, capped: bool, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float}>  $userResults
+     * @param  array<string, array{bucket: string, count: int, mean_meter: float, mean_accuracy: float, mean_settled: float, mean_top5_precision: float}>  $meterCalibration
+     * @param  array<string, array{policy: string, median_swipes: float, mean_swipes: float, convergence_rate: float, mean_top5_precision: float}>  $policyComparison
+     */
+    public function __construct(
+        public int $userCount,
+        public int $librarySize,
+        public float $medianSwipes,
+        public float $p25Swipes,
+        public float $p75Swipes,
+        public float $meanSwipes,
+        public float $convergenceRate,
+        public float $meanTop5Precision,
+        public float $medianTop5Precision,
+        public float $meanRollingAccuracy,
+        public array $userResults,
+        public array $meterCalibration,
+        public array $policyComparison = [],
+    ) {}
+
+    public function toMarkdown(): string
+    {
+        $lines = [
+            '# Preference Engine Simulation Report',
+            '',
+            '- **Library size**: '.$this->librarySize.' synthetic items (clustered 32-dim embeddings, 71 in-model features)',
+            '- **Users simulated**: '.$this->userCount.' (5 named personas + '.max(0, $this->userCount - 5).' random users)',
+            '- **Convergence rate**: '.sprintf('%.1f%%', $this->convergenceRate * 100.0),
+            '- **Swipes to convergence**: median **'.sprintf('%.1f', $this->medianSwipes).'** (IQR '.sprintf('%.1f', $this->p25Swipes).'–'.sprintf('%.1f', $this->p75Swipes).', mean '.sprintf('%.1f', $this->meanSwipes).')',
+            '- **Top-5 liked feature precision**: mean **'.sprintf('%.1f%%', $this->meanTop5Precision * 100.0).'** (median '.sprintf('%.1f%%', $this->medianTop5Precision * 100.0).')',
+            '- **Final rolling predictive accuracy**: '.sprintf('%.1f%%', $this->meanRollingAccuracy * 100.0),
+            '',
+            '## Meter Calibration',
+            '',
+            '| Meter Bucket | Samples | Mean Meter | Rolling Accuracy | Core Settled Share | Top-5 Precision |',
+            '|---|---:|---:|---:|---:|---:|',
+        ];
+
+        foreach ($this->meterCalibration as $row) {
+            $lines[] = sprintf(
+                '| %s | %d | %.1f%% | %.1f%% | %.1f%% | %.1f%% |',
+                $row['bucket'],
+                $row['count'],
+                $row['mean_meter'] * 100.0,
+                $row['mean_accuracy'] * 100.0,
+                $row['mean_settled'] * 100.0,
+                $row['mean_top5_precision'] * 100.0,
+            );
+        }
+
+        if ($this->policyComparison !== []) {
+            $lines[] = '';
+            $lines[] = '## Policy Comparison';
+            $lines[] = '';
+            $lines[] = '| Policy | Convergence Rate | Median Swipes | Mean Swipes | Mean Top-5 Precision |';
+            $lines[] = '|---|---:|---:|---:|---:|';
+
+            foreach ($this->policyComparison as $row) {
+                $lines[] = sprintf(
+                    '| %s | %.1f%% | %.1f | %.1f | %.1f%% |',
+                    $row['policy'],
+                    $row['convergence_rate'] * 100.0,
+                    $row['median_swipes'],
+                    $row['mean_swipes'],
+                    $row['mean_top5_precision'] * 100.0,
+                );
+            }
+        }
+
+        $lines[] = '';
+        $lines[] = '## Named Persona Sample';
+        $lines[] = '';
+        $lines[] = '| User | Converged | Swipes | Top-5 Precision | Rolling Accuracy | Core Settled |';
+        $lines[] = '|---|---|---:|---:|---:|---:|';
+
+        foreach (array_slice($this->userResults, 0, 10) as $row) {
+            $lines[] = sprintf(
+                '| %s | %s | %d | %.1f%% | %.1f%% | %.1f%% |',
+                $row['name'],
+                $row['converged'] ? 'yes' : 'no (capped)',
+                $row['swipes'],
+                $row['top5_precision'] * 100.0,
+                $row['rolling_accuracy'] * 100.0,
+                $row['core_settled_share'] * 100.0,
+            );
+        }
+
+        return implode("\n", $lines)."\n";
+    }
+}
