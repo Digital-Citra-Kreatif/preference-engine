@@ -1,0 +1,296 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TasteLab\PreferenceEngine\Convergence;
+
+use TasteLab\PreferenceEngine\Config\Settings;
+use TasteLab\PreferenceEngine\Feature\AttributeDefinition;
+use TasteLab\PreferenceEngine\Feature\FeatureKind;
+use TasteLab\PreferenceEngine\Feature\FeatureSpace;
+use TasteLab\PreferenceEngine\Model\Posterior;
+use TasteLab\PreferenceEngine\Model\Verdict;
+use TasteLab\PreferenceEngine\Support\Math;
+
+/**
+ * Assesses convergence, confidence meter, mixed taste, and remaining swipes (SPEC 8.7).
+ */
+final readonly class Convergence
+{
+    public Settings $settings;
+
+    public function __construct(?Settings $settings = null)
+    {
+        $this->settings = $settings ?? Settings::defaults();
+    }
+
+    /**
+     * @param  list<SwipeRecord>  $history
+     */
+    public function assess(
+        Posterior $posterior,
+        FeatureSpace $space,
+        array $history,
+        ?float $previousMeter = null,
+    ): ConvergenceReport {
+        $assessments = [];
+        $coreTotal = 0;
+        $coreSettled = 0;
+
+        foreach ($space->modelAttributes() as $attr) {
+            $assessment = $this->assessAttribute($posterior, $space, $attr);
+            $assessments[] = $assessment;
+
+            if ($attr->core) {
+                $coreTotal++;
+                if ($assessment->status->isResolved()) {
+                    $coreSettled++;
+                }
+            }
+        }
+
+        $coreSettledShare = $coreTotal > 0 ? $coreSettled / $coreTotal : 1.0;
+
+        $totalSwipes = count($history);
+        $nonSkips = [];
+        $skipsByRound = [];
+
+        foreach ($history as $record) {
+            if ($record->verdict === Verdict::Skip) {
+                $skipsByRound[$record->round] = ($skipsByRound[$record->round] ?? 0) + 1;
+            } else {
+                $nonSkips[] = $record;
+            }
+        }
+
+        $nonSkipSwipes = count($nonSkips);
+        $lowInfoRounds = 0;
+        foreach ($skipsByRound as $skipCount) {
+            if ($skipCount >= $this->settings->skipClusterPenaltyThreshold) {
+                $lowInfoRounds++;
+            }
+        }
+
+        $rollingAccuracy = $this->computeRollingAccuracy($nonSkips);
+
+        $converged = $nonSkipSwipes >= $this->settings->minSwipes
+            && $coreSettledShare >= $this->settings->coreSettledShareThreshold
+            && $rollingAccuracy >= $this->settings->rollingAccuracyThreshold;
+
+        $capped = $totalSwipes >= $this->settings->maxSwipes;
+
+        $mixedTaste = $nonSkipSwipes >= $this->settings->mixedTasteMinSwipes
+            && $rollingAccuracy < $this->settings->mixedTasteMaxAccuracy;
+
+        $rawMeter = $this->computeRawMeter(
+            $converged,
+            $nonSkipSwipes,
+            $coreSettledShare,
+            $rollingAccuracy,
+            $lowInfoRounds,
+        );
+
+        $meter = $previousMeter !== null
+            ? Math::clamp(max($rawMeter, $previousMeter - $this->settings->meterMaxDrop), 0.0, 1.0)
+            : $rawMeter;
+
+        $estimatedRemaining = $this->estimateRemaining($converged, $capped, $totalSwipes, $nonSkipSwipes, $meter);
+
+        return new ConvergenceReport(
+            converged: $converged,
+            capped: $capped,
+            mixedTaste: $mixedTaste,
+            meter: $meter,
+            rawMeter: $rawMeter,
+            estimatedRemainingSwipes: $estimatedRemaining,
+            totalSwipes: $totalSwipes,
+            nonSkipSwipes: $nonSkipSwipes,
+            coreSettledCount: $coreSettled,
+            coreTotalCount: $coreTotal,
+            coreSettledShare: $coreSettledShare,
+            rollingAccuracy: $rollingAccuracy,
+            lowInformativenessRounds: $lowInfoRounds,
+            attributes: $assessments,
+        );
+    }
+
+    private function assessAttribute(Posterior $posterior, FeatureSpace $space, AttributeDefinition $attr): AttributeAssessment
+    {
+        if ($attr->kind === FeatureKind::Choice) {
+            return $this->assessChoiceAttribute($posterior, $space, $attr);
+        }
+
+        $idx = $posterior->indexOf($attr->key);
+        if ($idx === null) {
+            return new AttributeAssessment(
+                attributeKey: $attr->key,
+                kind: $attr->kind,
+                core: $attr->core,
+                confidence: 0.5,
+                status: AttributeStatus::Unclear,
+                topOption: null,
+                mean: 0.0,
+                std: sqrt($this->settings->priorVariance),
+            );
+        }
+
+        $mean = $posterior->means[$idx];
+        $std = sqrt($posterior->variances[$idx]);
+        $confidence = Math::normalCdf(abs($mean) / max(1e-6, $std));
+
+        $isNeutral = abs($mean) <= $this->settings->neutralMeanThreshold
+            && $std <= $this->settings->neutralStdThreshold;
+
+        $status = match (true) {
+            $confidence >= $this->settings->settledConfidenceThreshold => AttributeStatus::Settled,
+            $isNeutral => AttributeStatus::Neutral,
+            default => AttributeStatus::Unclear,
+        };
+
+        return new AttributeAssessment(
+            attributeKey: $attr->key,
+            kind: $attr->kind,
+            core: $attr->core,
+            confidence: $confidence,
+            status: $status,
+            topOption: null,
+            mean: $mean,
+            std: $std,
+        );
+    }
+
+    private function assessChoiceAttribute(Posterior $posterior, FeatureSpace $space, AttributeDefinition $attr): AttributeAssessment
+    {
+        $options = [];
+        $maxAbsMean = 0.0;
+        $stdSum = 0.0;
+
+        foreach ($attr->options as $option) {
+            $featureName = FeatureSpace::choiceFeatureName($attr->key, $option);
+            $idx = $posterior->indexOf($featureName);
+
+            $mean = $idx !== null ? $posterior->means[$idx] : 0.0;
+            $var = $idx !== null ? $posterior->variances[$idx] : $this->settings->priorVariance;
+            $std = sqrt($var);
+
+            $options[] = [
+                'option' => $option,
+                'mean' => $mean,
+                'var' => $var,
+                'std' => $std,
+            ];
+
+            $maxAbsMean = max($maxAbsMean, abs($mean));
+            $stdSum += $std;
+        }
+
+        usort($options, static fn (array $a, array $b): int => $b['mean'] <=> $a['mean']);
+
+        $best = $options[0];
+        $avgStd = count($options) > 0 ? $stdSum / count($options) : sqrt($this->settings->priorVariance);
+
+        if (count($options) === 1) {
+            $confidence = Math::normalCdf(abs($best['mean']) / max(1e-6, $best['std']));
+        } else {
+            $runnerUp = $options[1];
+            $diffMean = $best['mean'] - $runnerUp['mean'];
+            $diffStd = sqrt($best['var'] + $runnerUp['var']);
+            $confidence = Math::normalCdf($diffMean / max(1e-6, $diffStd));
+        }
+
+        $isNeutral = $maxAbsMean <= $this->settings->neutralMeanThreshold
+            && $avgStd <= $this->settings->neutralStdThreshold;
+
+        $status = match (true) {
+            $confidence >= $this->settings->settledConfidenceThreshold => AttributeStatus::Settled,
+            $isNeutral => AttributeStatus::Neutral,
+            default => AttributeStatus::Unclear,
+        };
+
+        return new AttributeAssessment(
+            attributeKey: $attr->key,
+            kind: $attr->kind,
+            core: $attr->core,
+            confidence: $confidence,
+            status: $status,
+            topOption: $best['option'],
+            mean: $best['mean'],
+            std: $best['std'],
+        );
+    }
+
+    /**
+     * @param  list<SwipeRecord>  $nonSkips
+     */
+    private function computeRollingAccuracy(array $nonSkips): float
+    {
+        if ($nonSkips === []) {
+            return 0.0;
+        }
+
+        $window = array_slice($nonSkips, -$this->settings->rollingAccuracyWindow);
+        $correct = 0;
+
+        foreach ($window as $record) {
+            $predictedPositive = $record->predictedProbability >= 0.5;
+            if ($predictedPositive === $record->verdict->isPositive()) {
+                $correct++;
+            }
+        }
+
+        return $correct / count($window);
+    }
+
+    private function computeRawMeter(
+        bool $converged,
+        int $nonSkipSwipes,
+        float $coreSettledShare,
+        float $rollingAccuracy,
+        int $lowInfoRounds,
+    ): float {
+        if ($converged) {
+            return 1.0;
+        }
+
+        if ($nonSkipSwipes === 0) {
+            return 0.0;
+        }
+
+        $settledRatio = min(1.0, $coreSettledShare / max(1e-6, $this->settings->coreSettledShareThreshold));
+        $accuracyRatio = min(1.0, $rollingAccuracy / max(1e-6, $this->settings->rollingAccuracyThreshold));
+        $swipeProgress = min(1.0, $nonSkipSwipes / $this->settings->minSwipes);
+
+        $weighted = $this->settings->meterSettledWeight * $settledRatio
+            + $this->settings->meterAccuracyWeight * $accuracyRatio;
+
+        $penalty = $lowInfoRounds * $this->settings->skipRoundMeterPenalty;
+        $meter = ($weighted * (0.20 + 0.80 * $swipeProgress)) - $penalty;
+
+        return Math::clamp($meter, 0.0, 0.99);
+    }
+
+    private function estimateRemaining(
+        bool $converged,
+        bool $capped,
+        int $totalSwipes,
+        int $nonSkipSwipes,
+        float $meter,
+    ): int {
+        if ($converged || $capped) {
+            return 0;
+        }
+
+        $remainingToCap = max(0, $this->settings->maxSwipes - $totalSwipes);
+        $remainingToMin = max(0, $this->settings->minSwipes - $nonSkipSwipes);
+
+        if ($nonSkipSwipes === 0 || $meter <= 0.05) {
+            return min($remainingToCap, max($remainingToMin, (int) round($this->settings->minSwipes * 1.3)));
+        }
+
+        // Project from current meter velocity
+        $projectedTotal = (int) ceil($nonSkipSwipes / max(0.15, $meter));
+        $projectedRemaining = max($remainingToMin, $projectedTotal - $nonSkipSwipes);
+
+        return min($remainingToCap, $projectedRemaining);
+    }
+}

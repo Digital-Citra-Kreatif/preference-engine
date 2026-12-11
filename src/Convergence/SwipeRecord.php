@@ -1,0 +1,16 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TasteLab\PreferenceEngine\Convergence;
+
+use TasteLab\PreferenceEngine\Model\Verdict;
+
+final readonly class SwipeRecord
+{
+    public function __construct(
+        public Verdict $verdict,
+        public float $predictedProbability,
+        public int $round = 0,
+    ) {}
+}

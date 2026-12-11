@@ -1,0 +1,40 @@
+{
+    "name": "taste-lab/preference-engine",
+    "description": "Framework-free online Bayesian preference learning, active selection, convergence assessment, and profile export library.",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.4"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.20",
+        "pestphp/pest": "^4.0",
+        "phpstan/phpstan": "^2.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "TasteLab\\PreferenceEngine\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "TasteLab\\PreferenceEngine\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/simulate"
+    ],
+    "scripts": {
+        "test": "pest",
+        "lint": "pint --test",
+        "lint:fix": "pint",
+        "analyse": "phpstan analyse --memory-limit=512M"
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "stable"
+}
