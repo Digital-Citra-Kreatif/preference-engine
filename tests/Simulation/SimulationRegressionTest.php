@@ -32,10 +32,10 @@ test('fixed-seed simulation stays deterministic and exceeds regression floors', 
         ->and($reportA->meanTop5Precision)->toBe($reportB->meanTop5Precision)
         ->and($reportA->meanRollingAccuracy)->toBe($reportB->meanRollingAccuracy);
 
-    // Regression thresholds with MAP + Laplace refit & Confirm/Explore rolling accuracy
-    expect($reportA->meanRollingAccuracy)->toBeGreaterThanOrEqual(0.80)
+    // Regression thresholds with MAP + Laplace refit, Confirm/Explore accuracy, and choice indifference
+    expect($reportA->meanRollingAccuracy)->toBeGreaterThanOrEqual(0.82)
         ->and($reportA->meanTop5Precision)->toBeGreaterThanOrEqual(0.58)
-        ->and($reportA->convergenceRate)->toBeGreaterThanOrEqual(0.20);
+        ->and($reportA->convergenceRate)->toBeGreaterThanOrEqual(0.50);
 
     // Active learning must beat greedy confirm on top-5 recovery
     $active = $reportA->policyComparison['active_learning (60/25/15)'];

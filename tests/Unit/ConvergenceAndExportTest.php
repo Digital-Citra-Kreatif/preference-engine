@@ -117,6 +117,83 @@ test('convergence rolling accuracy evaluates confirm and explore cards and exclu
     expect($report->rollingAccuracy)->toBe(1.0);
 });
 
+test('choice group settles when top beats runner-up regardless of unordered disliked options', function () {
+    $space = new FeatureSpace([
+        AttributeDefinition::choice('style', 'style', ['editorial', 'minimal', 'brutalist', 'retro', 'playful'], core: true),
+    ]);
+    $convergence = new Convergence;
+
+    // editorial (+2.0, var 0.25) beats minimal (+0.3, var 0.25); disliked options tied at -1.0 with high var 1.4
+    $posterior = new Posterior(
+        [2.0, 0.3, -1.0, -1.0, -1.0, 0.0],
+        [0.25, 0.25, 1.4, 1.4, 1.4, 1.0],
+        $space->featureNames(),
+        $space->hash(),
+    );
+
+    $report = $convergence->assess($posterior, $space, []);
+    $attr = $report->attributes[0];
+
+    expect($attr->status)->toBe(AttributeStatus::Settled)
+        ->and($attr->topOption)->toBe('editorial')
+        ->and($attr->indifferent)->toBeFalse()
+        ->and($attr->confidence)->toBeGreaterThanOrEqual(0.95);
+});
+
+test('choice group becomes indifferent after sufficient exposures with no separation and exposes flag in export', function () {
+    $space = new FeatureSpace([
+        AttributeDefinition::choice('layout', 'layout', ['grid', 'split', 'bento'], core: true),
+    ]);
+    $settings = new Settings(
+        priorVariance: 1.5,
+        indifferentMinExposures: 5,
+        indifferentMaxVarianceRatio: 0.38,
+        indifferentMeanVarianceRatio: 0.30,
+    );
+    $convergence = new Convergence($settings);
+    $exporter = new ProfileExporter($settings);
+
+    // Variances shrunk well below 0.38 * 1.5 = 0.57 (e.g. 0.36 => ratio 0.24),
+    // but means remain close (+0.55, +0.48, -0.30) with low P(top > 2nd)
+    $posterior = new Posterior(
+        [0.55, 0.48, -0.30, 0.0],
+        [0.36, 0.36, 0.36, 0.5],
+        $space->featureNames(),
+        $space->hash(),
+    );
+
+    // Fewer than 5 exposures per option -> stays Unclear
+    $fewHistory = [];
+    foreach (['grid', 'split', 'bento'] as $opt) {
+        $fv = $space->encode(['layout' => $opt]);
+        for ($i = 0; $i < 3; $i++) {
+            $fewHistory[] = new SwipeRecord(Verdict::Like, 0.6, 1, SelectionRole::Confirm, $fv);
+        }
+    }
+    $reportFew = $convergence->assess($posterior, $space, $fewHistory);
+    expect($reportFew->attributes[0]->status)->toBe(AttributeStatus::Unclear)
+        ->and($reportFew->attributes[0]->indifferent)->toBeFalse();
+
+    // >= 5 exposures per option -> marked Neutral + indifferent
+    $enoughHistory = $fewHistory;
+    foreach (['grid', 'split', 'bento'] as $opt) {
+        $fv = $space->encode(['layout' => $opt]);
+        for ($i = 0; $i < 2; $i++) {
+            $enoughHistory[] = new SwipeRecord(Verdict::Dislike, 0.4, 2, SelectionRole::Explore, $fv);
+        }
+    }
+    $reportEnough = $convergence->assess($posterior, $space, $enoughHistory);
+    expect($reportEnough->attributes[0]->status)->toBe(AttributeStatus::Neutral)
+        ->and($reportEnough->attributes[0]->indifferent)->toBeTrue();
+
+    $profile = $exporter->export($posterior, $space, [], $reportEnough);
+    expect($profile->unclear)->toBe([])
+        ->and($profile->neutral)->toHaveCount(1)
+        ->and($profile->neutral[0]->attribute)->toBe('layout')
+        ->and($profile->neutral[0]->indifferent)->toBeTrue()
+        ->and($profile->neutral[0]->toArray()['indifferent'])->toBeTrue();
+});
+
 test('profile exporter separates likes, dislikes, neutral, and unclear and applies overrides', function () {
     $space = new FeatureSpace([
         AttributeDefinition::choice('style', 'style', ['minimal', 'editorial', 'brutalist'], core: true),

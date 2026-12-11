@@ -73,6 +73,11 @@ test('settings holds round 2 tuned defaults and round-trips through array', func
         ->and($defaults->rollingAccuracyThreshold)->toBe(0.75)
         ->and($defaults->neutralMeanThreshold)->toBe(0.45)
         ->and($defaults->neutralStdThreshold)->toBe(0.68)
+        ->and($defaults->choiceSettledConfidenceThreshold)->toBe(0.85)
+        ->and($defaults->indifferentMinExposures)->toBe(5)
+        ->and($defaults->indifferentMaxVarianceRatio)->toBe(0.38)
+        ->and($defaults->indifferentMeanVarianceRatio)->toBe(0.30)
+        ->and($defaults->choiceExposureFeatureThreshold)->toBe(0.40)
         ->and($defaults->overrideVariance)->toBe(0.05);
 
     $rebuilt = Settings::fromArray($defaults->toArray());
