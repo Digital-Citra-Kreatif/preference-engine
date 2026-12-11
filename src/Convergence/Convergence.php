@@ -10,6 +10,7 @@ use TasteLab\PreferenceEngine\Feature\FeatureKind;
 use TasteLab\PreferenceEngine\Feature\FeatureSpace;
 use TasteLab\PreferenceEngine\Model\Posterior;
 use TasteLab\PreferenceEngine\Model\Verdict;
+use TasteLab\PreferenceEngine\Selection\SelectionRole;
 use TasteLab\PreferenceEngine\Support\Math;
 
 /**
@@ -228,7 +229,27 @@ final readonly class Convergence
             return 0.0;
         }
 
-        $window = array_slice($nonSkips, -$this->settings->rollingAccuracyWindow);
+        // Evaluate predictive accuracy on confirm and explore cards (not learn boundary cards).
+        // Fall back to all non-learn records when no confirm/explore cards have been recorded yet.
+        $confirmExplore = [];
+        $nonLearn = [];
+
+        foreach ($nonSkips as $record) {
+            if ($record->role === SelectionRole::Confirm || $record->role === SelectionRole::Explore) {
+                $confirmExplore[] = $record;
+            }
+
+            if ($record->role !== SelectionRole::Learn) {
+                $nonLearn[] = $record;
+            }
+        }
+
+        $eligible = $confirmExplore !== [] ? $confirmExplore : $nonLearn;
+        if ($eligible === []) {
+            $eligible = $nonSkips;
+        }
+
+        $window = array_slice($eligible, -$this->settings->rollingAccuracyWindow);
         $correct = 0;
 
         foreach ($window as $record) {

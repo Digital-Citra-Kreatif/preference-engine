@@ -10,6 +10,7 @@ use TasteLab\PreferenceEngine\Model\PreferenceModel;
 use TasteLab\PreferenceEngine\Model\Verdict;
 use TasteLab\PreferenceEngine\Selection\Clusterer;
 use TasteLab\PreferenceEngine\Selection\ColdStart;
+use TasteLab\PreferenceEngine\Selection\CoreInformationGainAcquisition;
 use TasteLab\PreferenceEngine\Selection\MarginUncertaintyAcquisition;
 use TasteLab\PreferenceEngine\Selection\SelectionPolicy;
 use TasteLab\PreferenceEngine\Selection\SelectionRole;
@@ -90,6 +91,8 @@ test('selector excludes seen items, enforces cosine diversity, maintains confirm
 
     $seen = [$pool[2], $pool[5]];
     $selector = new Selector(Settings::defaults(), space: $space);
+    expect($selector->acquisition)->toBeInstanceOf(CoreInformationGainAcquisition::class);
+
     $detailed = $selector->nextRoundDetailed(
         $post,
         $pool,
@@ -164,4 +167,8 @@ test('selector subsamples large pools and handles empty candidate lists', functi
     expect($round)->toHaveCount(10)
         ->and($selector->nextRound($post, [], []))->toBe([])
         ->and((new ColdStart($settings))->firstRound([], $space))->toBe([]);
+
+    // Default cold start is 12 items: 1 per option + k-center greedy fill when fewer than 12 options
+    $defaultColdStart = (new ColdStart)->firstRound($largePool, $space, rng: Math::deterministicRandomizer('cs-def'));
+    expect($defaultColdStart)->toHaveCount(12);
 });

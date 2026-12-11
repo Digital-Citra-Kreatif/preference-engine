@@ -25,6 +25,8 @@ final readonly class SimulationReport
         public array $userResults,
         public array $meterCalibration,
         public array $policyComparison = [],
+        public ?float $oracleConfirmExploreAccuracy = null,
+        public ?float $oracleZeroNoiseTop5Precision = null,
     ) {}
 
     public function toMarkdown(): string
@@ -37,13 +39,36 @@ final readonly class SimulationReport
             '- **Convergence rate**: '.sprintf('%.1f%%', $this->convergenceRate * 100.0),
             '- **Swipes to convergence**: median **'.sprintf('%.1f', $this->medianSwipes).'** (IQR '.sprintf('%.1f', $this->p25Swipes).'–'.sprintf('%.1f', $this->p75Swipes).', mean '.sprintf('%.1f', $this->meanSwipes).')',
             '- **Top-5 liked feature precision**: mean **'.sprintf('%.1f%%', $this->meanTop5Precision * 100.0).'** (median '.sprintf('%.1f%%', $this->medianTop5Precision * 100.0).')',
-            '- **Final rolling predictive accuracy**: '.sprintf('%.1f%%', $this->meanRollingAccuracy * 100.0),
-            '',
-            '## Meter Calibration',
-            '',
-            '| Meter Bucket | Samples | Mean Meter | Rolling Accuracy | Core Settled Share | Top-5 Precision |',
-            '|---|---:|---:|---:|---:|---:|',
+            '- **Final rolling predictive accuracy (confirm + explore)**: '.sprintf('%.1f%%', $this->meanRollingAccuracy * 100.0),
         ];
+
+        if ($this->oracleConfirmExploreAccuracy !== null) {
+            $relAcc = $this->oracleConfirmExploreAccuracy > 0.0
+                ? ($this->meanRollingAccuracy / $this->oracleConfirmExploreAccuracy) * 100.0
+                : 0.0;
+            $lines[] = sprintf(
+                '- **Oracle predictive accuracy ceiling (confirm + explore)**: %.1f%% (model achieves %.1f%% of oracle)',
+                $this->oracleConfirmExploreAccuracy * 100.0,
+                $relAcc,
+            );
+        }
+
+        if ($this->oracleZeroNoiseTop5Precision !== null) {
+            $relTop5 = $this->oracleZeroNoiseTop5Precision > 0.0
+                ? ($this->meanTop5Precision / $this->oracleZeroNoiseTop5Precision) * 100.0
+                : 0.0;
+            $lines[] = sprintf(
+                '- **Oracle zero-noise top-5 precision ceiling (0%% flips/skips)**: %.1f%% (5%%-noise model achieves %.1f%% of noise-free ceiling)',
+                $this->oracleZeroNoiseTop5Precision * 100.0,
+                $relTop5,
+            );
+        }
+
+        $lines[] = '';
+        $lines[] = '## Meter Calibration';
+        $lines[] = '';
+        $lines[] = '| Meter Bucket | Samples | Mean Meter | Rolling Accuracy | Core Settled Share | Top-5 Precision |';
+        $lines[] = '|---|---:|---:|---:|---:|---:|';
 
         foreach ($this->meterCalibration as $row) {
             $lines[] = sprintf(

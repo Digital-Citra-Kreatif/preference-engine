@@ -15,15 +15,23 @@ use TasteLab\PreferenceEngine\Support\Math;
  */
 final class CoreInformationGainAcquisition implements AcquisitionStrategy
 {
-    /** @var list<int> */
-    private array $coreIndices;
+    /** @var list<int>|null */
+    private ?array $coreIndices;
 
-    public function __construct(FeatureSpace $space)
+    public function __construct(?FeatureSpace $space = null)
     {
-        $this->coreIndices = array_values(array_map(
+        if ($space === null) {
+            $this->coreIndices = null;
+
+            return;
+        }
+
+        $indices = array_values(array_map(
             static fn (FeatureDefinition $f): int => $f->index,
             array_filter($space->features(), static fn (FeatureDefinition $f): bool => $f->core),
         ));
+
+        $this->coreIndices = $indices !== [] ? $indices : null;
     }
 
     public function score(Posterior $posterior, Item $item, ?array $focusMask = null): float
@@ -39,7 +47,19 @@ final class CoreInformationGainAcquisition implements AcquisitionStrategy
             }
         }
 
-        $indices = ($focusMask !== null && $focusMask !== []) ? $focusMask : $this->coreIndices;
+        if ($focusMask !== null && $focusMask !== []) {
+            $indices = $focusMask;
+        } elseif ($this->coreIndices !== null) {
+            $indices = $this->coreIndices;
+        } else {
+            $indices = [];
+            foreach ($posterior->featureNames as $idx => $name) {
+                if ($name !== FeatureSpace::BIAS_FEATURE) {
+                    $indices[] = $idx;
+                }
+            }
+        }
+
         $focusedVariance = 0.0;
 
         foreach ($indices as $idx) {

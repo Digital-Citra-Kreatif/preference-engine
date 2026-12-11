@@ -44,16 +44,19 @@ test('math logistic moments and deterministic randomizer behave accurately', fun
         ->and($rngA->getFloat(0.0, 1.0))->toBe($rngB->getFloat(0.0, 1.0));
 });
 
-test('settings holds spec defaults and round-trips through array', function () {
+test('settings holds round 2 tuned defaults and round-trips through array', function () {
     $defaults = Settings::defaults();
 
-    expect($defaults->priorVariance)->toBe(1.0)
-        ->and($defaults->nonCorePriorVariance)->toBeNull()
+    expect($defaults->priorVariance)->toBe(1.5)
+        ->and($defaults->nonCorePriorVariance)->toBe(0.15)
         ->and($defaults->inheritVarianceFloor)->toBe(0.5)
-        ->and($defaults->superLikeWeight)->toBe(2.0)
+        ->and($defaults->likeWeight)->toBe(1.5)
+        ->and($defaults->superLikeWeight)->toBe(3.0)
+        ->and($defaults->dislikeWeight)->toBe(1.5)
         ->and($defaults->chipWeight)->toBe(0.5)
-        ->and($defaults->coldStartSize)->toBe(24)
-        ->and($defaults->coldStartMinPerOption)->toBe(2)
+        ->and($defaults->measuredScale)->toBe(0.25)
+        ->and($defaults->coldStartSize)->toBe(12)
+        ->and($defaults->coldStartMinPerOption)->toBe(1)
         ->and($defaults->coldStartQualityPercentile)->toBe(0.30)
         ->and($defaults->roundSize)->toBe(10)
         ->and($defaults->learnShare)->toBe(0.60)
@@ -68,6 +71,8 @@ test('settings holds spec defaults and round-trips through array', function () {
         ->and($defaults->coreSettledShareThreshold)->toBe(0.80)
         ->and($defaults->rollingAccuracyWindow)->toBe(15)
         ->and($defaults->rollingAccuracyThreshold)->toBe(0.75)
+        ->and($defaults->neutralMeanThreshold)->toBe(0.45)
+        ->and($defaults->neutralStdThreshold)->toBe(0.68)
         ->and($defaults->overrideVariance)->toBe(0.05);
 
     $rebuilt = Settings::fromArray($defaults->toArray());

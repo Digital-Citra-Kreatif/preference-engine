@@ -12,11 +12,14 @@ use TasteLab\PreferenceEngine\Convergence\SwipeRecord;
 use TasteLab\PreferenceEngine\Feature\FeatureSpace;
 use TasteLab\PreferenceEngine\Model\Posterior;
 use TasteLab\PreferenceEngine\Model\PreferenceModel;
+use TasteLab\PreferenceEngine\Model\SwipeObservation;
 use TasteLab\PreferenceEngine\Selection\AcquisitionStrategy;
 use TasteLab\PreferenceEngine\Selection\Clusterer;
 use TasteLab\PreferenceEngine\Selection\ColdStart;
-use TasteLab\PreferenceEngine\Selection\PredictiveVarianceAcquisition;
+use TasteLab\PreferenceEngine\Selection\CoreInformationGainAcquisition;
+use TasteLab\PreferenceEngine\Selection\SelectedItem;
 use TasteLab\PreferenceEngine\Selection\SelectionPolicy;
+use TasteLab\PreferenceEngine\Selection\SelectionRole;
 use TasteLab\PreferenceEngine\Selection\Selector;
 use TasteLab\PreferenceEngine\Support\Math;
 
@@ -38,7 +41,9 @@ final readonly class SimulationRunner
         float $skipRate = 0.05,
         bool $comparePolicies = false,
         ?AcquisitionStrategy $acquisition = null,
-        bool $focusUnclearCore = false,
+        bool $focusUnclearCore = true,
+        bool $refitPerRound = true,
+        bool $measureOracle = false,
     ): SimulationReport {
         $space = SyntheticTaxonomy::create();
         $library = SyntheticLibraryGenerator::generate($space, $librarySize, "{$seed}-lib", $this->settings);
@@ -60,7 +65,7 @@ final readonly class SimulationRunner
 
         $users = $this->buildUsers($space, $library, $userCount, $seed, $temperature, $flipRate, $skipRate);
         $defaultPolicy = SelectionPolicy::fromSettings($this->settings);
-        $acq = $acquisition ?? new PredictiveVarianceAcquisition;
+        $acq = $acquisition ?? new CoreInformationGainAcquisition($space);
 
         $mainRun = $this->simulatePolicy(
             $users,
@@ -71,36 +76,42 @@ final readonly class SimulationRunner
             $defaultPolicy,
             $acq,
             $focusUnclearCore,
+            $refitPerRound,
             $seed,
         );
 
         $policyComparison = [];
         if ($comparePolicies) {
+            $defaultLabel = sprintf(
+                'active_learning (%.0f/%.0f/%.0f)',
+                $this->settings->learnShare * 100.0,
+                $this->settings->confirmShare * 100.0,
+                $this->settings->exploreShare * 100.0,
+            );
+
             $policies = [
-                sprintf(
-                    'active_learning (%.0f/%.0f/%.0f)',
-                    $this->settings->learnShare * 100.0,
-                    $this->settings->confirmShare * 100.0,
-                    $this->settings->exploreShare * 100.0,
-                ) => $defaultPolicy,
+                $defaultLabel => $defaultPolicy,
                 'pure_uncertainty (100/0/0)' => new SelectionPolicy($this->settings->roundSize, 1.0, 0.0, 0.0),
                 'greedy_confirm (0/100/0)' => new SelectionPolicy($this->settings->roundSize, 0.0, 1.0, 0.0),
                 'random' => SelectionPolicy::randomOnly($this->settings->roundSize),
             ];
 
             foreach ($policies as $label => $policy) {
-                $res = $this->simulatePolicy(
-                    $users,
-                    $library,
-                    $qualityScores,
-                    $clusterAssignments,
-                    $space,
-                    $policy,
-                    $acq,
-                    $focusUnclearCore,
-                    $seed,
-                    randomBaseline: $label === 'random',
-                );
+                $res = $label === $defaultLabel
+                    ? $mainRun
+                    : $this->simulatePolicy(
+                        $users,
+                        $library,
+                        $qualityScores,
+                        $clusterAssignments,
+                        $space,
+                        $policy,
+                        $acq,
+                        $focusUnclearCore,
+                        $refitPerRound,
+                        $seed,
+                        randomBaseline: $label === 'random',
+                    );
 
                 $swipesList = array_map(static fn (array $r): int => $r['swipes'], $res['userResults']);
                 $precList = array_map(static fn (array $r): float => $r['top5_precision'], $res['userResults']);
@@ -114,6 +125,25 @@ final readonly class SimulationRunner
                     'mean_top5_precision' => array_sum($precList) / max(1, count($precList)),
                 ];
             }
+        }
+
+        $oracleZeroNoiseTop5 = null;
+        if ($measureOracle) {
+            $zeroNoiseUsers = $this->buildUsers($space, $library, $userCount, $seed, $temperature, 0.0, 0.0);
+            $oracleRun = $this->simulatePolicy(
+                $zeroNoiseUsers,
+                $library,
+                $qualityScores,
+                $clusterAssignments,
+                $space,
+                $defaultPolicy,
+                $acq,
+                $focusUnclearCore,
+                $refitPerRound,
+                $seed,
+            );
+            $oraclePrecs = array_map(static fn (array $r): float => $r['top5_precision'], $oracleRun['userResults']);
+            $oracleZeroNoiseTop5 = array_sum($oraclePrecs) / max(1, count($oraclePrecs));
         }
 
         $swipesList = array_map(static fn (array $r): int => $r['swipes'], $mainRun['userResults']);
@@ -135,6 +165,8 @@ final readonly class SimulationRunner
             userResults: $mainRun['userResults'],
             meterCalibration: $mainRun['meterCalibration'],
             policyComparison: $policyComparison,
+            oracleConfirmExploreAccuracy: $mainRun['oracleConfirmExploreAccuracy'],
+            oracleZeroNoiseTop5Precision: $oracleZeroNoiseTop5,
         );
     }
 
@@ -145,7 +177,8 @@ final readonly class SimulationRunner
      * @param  array<string, int>  $clusterAssignments
      * @return array{
      *     userResults: list<array{name: string, converged: bool, capped: bool, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float}>,
-     *     meterCalibration: array<string, array{bucket: string, count: int, mean_meter: float, mean_accuracy: float, mean_settled: float, mean_top5_precision: float}>
+     *     meterCalibration: array<string, array{bucket: string, count: int, mean_meter: float, mean_accuracy: float, mean_settled: float, mean_top5_precision: float}>,
+     *     oracleConfirmExploreAccuracy: float
      * }
      */
     private function simulatePolicy(
@@ -157,6 +190,7 @@ final readonly class SimulationRunner
         SelectionPolicy $policy,
         AcquisitionStrategy $acquisition,
         bool $focusUnclearCore,
+        bool $refitPerRound,
         int|string $seed,
         bool $randomBaseline = false,
     ): array {
@@ -172,45 +206,82 @@ final readonly class SimulationRunner
             '50-75%' => ['count' => 0, 'meter' => 0.0, 'acc' => 0.0, 'settled' => 0.0, 'prec' => 0.0],
             '75-100%' => ['count' => 0, 'meter' => 0.0, 'acc' => 0.0, 'settled' => 0.0, 'prec' => 0.0],
         ];
+        $oracleHits = 0;
+        $oracleTotal = 0;
 
         foreach ($users as $uIdx => $user) {
             $rng = Math::deterministicRandomizer("{$seed}-user-{$uIdx}");
-            $posterior = Posterior::initial($space, $this->settings);
+            $prior = Posterior::initial($space, $this->settings);
+            $posterior = $prior;
+            $observations = [];
             $history = [];
             $seen = [];
             $previousMeter = null;
             $roundNumber = 0;
 
-            $queue = $randomBaseline
+            $initialItems = $randomBaseline
                 ? $this->randomSample($library, $seen, $this->settings->coldStartSize, $rng)
                 : $coldStart->firstRound($library, $space, null, $rng, 'visual_style', $qualityScores);
+
+            $queue = array_map(
+                static fn (Item $it): SelectedItem => new SelectedItem($it, SelectionRole::Explore, 0.0),
+                $initialItems,
+            );
+            // Tag cold start with null role so Round 1+ Confirm/Explore rolling accuracy excludes Round 0 prior guesses
+            $isColdStartQueue = true;
 
             $report = $convergence->assess($posterior, $space, $history, $previousMeter);
 
             while (! $report->shouldConclude()) {
                 if ($queue === []) {
+                    if ($refitPerRound && $observations !== []) {
+                        $posterior = $model->refit($prior, $observations, $posterior);
+                        $report = $convergence->assess($posterior, $space, $history, $previousMeter);
+                        $previousMeter = $report->meter;
+                        if ($report->shouldConclude()) {
+                            break;
+                        }
+                    }
+
                     $roundNumber++;
+                    $isColdStartQueue = false;
                     $roundPolicy = $focusUnclearCore
                         ? $policy->withFocus($report->unclearCoreAttributes())
                         : $policy;
 
+                    /** @var list<Item> $seen */
                     $queue = $randomBaseline
-                        ? $this->randomSample($library, $seen, $policy->roundSize, $rng)
-                        : $selector->nextRound($posterior, $library, $seen, $roundPolicy, $rng, $clusterAssignments);
+                        ? array_map(
+                            static fn (SyntheticItem $it): SelectedItem => new SelectedItem($it, SelectionRole::Explore, 0.0),
+                            $this->randomSample($library, $seen, $policy->roundSize, $rng),
+                        )
+                        : $selector->nextRoundDetailed($posterior, $library, $seen, $roundPolicy, $rng, $clusterAssignments);
 
                     if ($queue === []) {
                         break;
                     }
                 }
 
-                $item = array_shift($queue);
+                $entry = array_shift($queue);
+                $item = $entry->item;
                 $seen[] = $item;
 
                 $pred = $model->predict($posterior, $item->features());
                 $verdict = $user->swipe($item, $rng);
                 $posterior = $model->update($posterior, $item->features(), $verdict);
+                $observations[] = new SwipeObservation($item->features(), $verdict);
 
-                $history[] = new SwipeRecord($verdict, $pred->probability, $roundNumber);
+                $recordRole = $isColdStartQueue ? null : $entry->role;
+                $history[] = new SwipeRecord($verdict, $pred->probability, $roundNumber, $recordRole);
+
+                if (! $verdict->isSkip() && ($recordRole === SelectionRole::Confirm || $recordRole === SelectionRole::Explore)) {
+                    $oracleP = Math::sigmoid($item->features()->dot($user->trueWeights) / max(0.05, $user->temperature));
+                    if (($oracleP >= 0.5) === $verdict->isPositive()) {
+                        $oracleHits++;
+                    }
+                    $oracleTotal++;
+                }
+
                 $report = $convergence->assess($posterior, $space, $history, $previousMeter);
                 $previousMeter = $report->meter;
 
@@ -228,6 +299,11 @@ final readonly class SimulationRunner
                     $calibrationBuckets[$bucketKey]['settled'] += $report->coreSettledShare;
                     $calibrationBuckets[$bucketKey]['prec'] += $prec;
                 }
+            }
+
+            if ($refitPerRound && $observations !== []) {
+                $posterior = $model->refit($prior, $observations, $posterior);
+                $report = $convergence->assess($posterior, $space, $history, $previousMeter);
             }
 
             $userResults[] = [
@@ -257,6 +333,7 @@ final readonly class SimulationRunner
         return [
             'userResults' => $userResults,
             'meterCalibration' => $meterCalibration,
+            'oracleConfirmExploreAccuracy' => $oracleTotal > 0 ? $oracleHits / $oracleTotal : 0.0,
         ];
     }
 

@@ -12,14 +12,14 @@ use InvalidArgumentException;
 final readonly class Settings
 {
     public function __construct(
-        // Model priors and updates (SPEC 8.3)
-        public float $priorVariance = 1.0,
-        public ?float $nonCorePriorVariance = null,
+        // Model priors and updates (SPEC 8.3 + §8.9 Round 2 tuned defaults)
+        public float $priorVariance = 1.5,
+        public ?float $nonCorePriorVariance = 0.15,
         public float $biasPriorVariance = 1.0,
         public float $inheritVarianceFloor = 0.5,
-        public float $likeWeight = 1.0,
-        public float $superLikeWeight = 2.0,
-        public float $dislikeWeight = 1.0,
+        public float $likeWeight = 1.5,
+        public float $superLikeWeight = 3.0,
+        public float $dislikeWeight = 1.5,
         public float $chipWeight = 0.5,
         public float $commentSignalWeight = 0.5,
         public float $commentSignalThreshold = 0.7,
@@ -27,11 +27,11 @@ final readonly class Settings
 
         // Feature encoding (SPEC 8.2)
         public float $measuredClip = 3.0,
-        public float $measuredScale = 0.5,
+        public float $measuredScale = 0.25,
 
-        // Cold start (SPEC 8.5.1)
-        public int $coldStartSize = 24,
-        public int $coldStartMinPerOption = 2,
+        // Cold start (SPEC 8.5.1 + Round 2 tuned default: 12 = 1 per option)
+        public int $coldStartSize = 12,
+        public int $coldStartMinPerOption = 1,
         public float $coldStartQualityPercentile = 0.30,
         public ?string $coldStartStratifyAttribute = null,
 
@@ -54,8 +54,8 @@ final readonly class Settings
         public float $coreSettledShareThreshold = 0.80,
         public int $rollingAccuracyWindow = 15,
         public float $rollingAccuracyThreshold = 0.75,
-        public float $neutralMeanThreshold = 0.35,
-        public float $neutralStdThreshold = 0.72,
+        public float $neutralMeanThreshold = 0.45,
+        public float $neutralStdThreshold = 0.68,
         public int $mixedTasteMinSwipes = 50,
         public float $mixedTasteMaxAccuracy = 0.60,
         public float $meterSettledWeight = 0.65,
@@ -99,23 +99,25 @@ final readonly class Settings
     public static function fromArray(array $values): self
     {
         return new self(
-            priorVariance: self::floatVal($values, 'priorVariance', 1.0),
-            nonCorePriorVariance: isset($values['nonCorePriorVariance']) && (is_int($values['nonCorePriorVariance']) || is_float($values['nonCorePriorVariance']))
-                ? (float) $values['nonCorePriorVariance']
-                : null,
+            priorVariance: self::floatVal($values, 'priorVariance', 1.5),
+            nonCorePriorVariance: array_key_exists('nonCorePriorVariance', $values)
+                ? (is_int($values['nonCorePriorVariance']) || is_float($values['nonCorePriorVariance'])
+                    ? (float) $values['nonCorePriorVariance']
+                    : null)
+                : 0.15,
             biasPriorVariance: self::floatVal($values, 'biasPriorVariance', 1.0),
             inheritVarianceFloor: self::floatVal($values, 'inheritVarianceFloor', 0.5),
-            likeWeight: self::floatVal($values, 'likeWeight', 1.0),
-            superLikeWeight: self::floatVal($values, 'superLikeWeight', 2.0),
-            dislikeWeight: self::floatVal($values, 'dislikeWeight', 1.0),
+            likeWeight: self::floatVal($values, 'likeWeight', 1.5),
+            superLikeWeight: self::floatVal($values, 'superLikeWeight', 3.0),
+            dislikeWeight: self::floatVal($values, 'dislikeWeight', 1.5),
             chipWeight: self::floatVal($values, 'chipWeight', 0.5),
             commentSignalWeight: self::floatVal($values, 'commentSignalWeight', 0.5),
             commentSignalThreshold: self::floatVal($values, 'commentSignalThreshold', 0.7),
             minVariance: self::floatVal($values, 'minVariance', 1e-4),
             measuredClip: self::floatVal($values, 'measuredClip', 3.0),
-            measuredScale: self::floatVal($values, 'measuredScale', 0.5),
-            coldStartSize: self::intVal($values, 'coldStartSize', 24),
-            coldStartMinPerOption: self::intVal($values, 'coldStartMinPerOption', 2),
+            measuredScale: self::floatVal($values, 'measuredScale', 0.25),
+            coldStartSize: self::intVal($values, 'coldStartSize', 12),
+            coldStartMinPerOption: self::intVal($values, 'coldStartMinPerOption', 1),
             coldStartQualityPercentile: self::floatVal($values, 'coldStartQualityPercentile', 0.30),
             coldStartStratifyAttribute: isset($values['coldStartStratifyAttribute']) && is_string($values['coldStartStratifyAttribute'])
                 ? $values['coldStartStratifyAttribute']
@@ -136,8 +138,8 @@ final readonly class Settings
             coreSettledShareThreshold: self::floatVal($values, 'coreSettledShareThreshold', 0.80),
             rollingAccuracyWindow: self::intVal($values, 'rollingAccuracyWindow', 15),
             rollingAccuracyThreshold: self::floatVal($values, 'rollingAccuracyThreshold', 0.75),
-            neutralMeanThreshold: self::floatVal($values, 'neutralMeanThreshold', 0.35),
-            neutralStdThreshold: self::floatVal($values, 'neutralStdThreshold', 0.72),
+            neutralMeanThreshold: self::floatVal($values, 'neutralMeanThreshold', 0.45),
+            neutralStdThreshold: self::floatVal($values, 'neutralStdThreshold', 0.68),
             mixedTasteMinSwipes: self::intVal($values, 'mixedTasteMinSwipes', 50),
             mixedTasteMaxAccuracy: self::floatVal($values, 'mixedTasteMaxAccuracy', 0.60),
             meterSettledWeight: self::floatVal($values, 'meterSettledWeight', 0.65),

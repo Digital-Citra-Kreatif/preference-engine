@@ -32,7 +32,7 @@ test('feature space encodes all feature kinds and excludes non-model attributes'
         ->and($vec->get('style:brutalist'))->toBe(0.0)
         ->and($vec->get('density'))->toBe(1.0)
         ->and($vec->get('tag_grid'))->toEqualWithDelta(0.4, 1e-12)
-        ->and($vec->get('m_ratio'))->toBe(1.5)
+        ->and($vec->get('m_ratio'))->toBe(0.75) // z=3.0 * measuredScale=0.25
         ->and($vec->get(FeatureSpace::BIAS_FEATURE))->toBe(1.0);
 });
 

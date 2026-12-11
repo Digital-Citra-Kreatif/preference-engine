@@ -7,6 +7,7 @@ require __DIR__.'/../vendor/autoload.php';
 
 use TasteLab\PreferenceEngine\Config\Settings;
 use TasteLab\PreferenceEngine\Selection\CoreInformationGainAcquisition;
+use TasteLab\PreferenceEngine\Selection\PredictiveVarianceAcquisition;
 use TasteLab\PreferenceEngine\Simulation\SimulationRunner;
 use TasteLab\PreferenceEngine\Simulation\SyntheticTaxonomy;
 
@@ -17,7 +18,8 @@ $options = getopt('', [
     'noise:',
     'skips:',
     'temp:',
-    'tuned',
+    'spec-v1',
+    'oracle',
     'compare-policies',
     'markdown',
     'help',
@@ -34,7 +36,8 @@ Options:
   --noise=0.05          Random verdict flip rate
   --skips=0.05          Random skip rate
   --temp=0.35           Logistic temperature
-  --tuned               Use §8.9 tuned Settings and CoreInformationGainAcquisition
+  --spec-v1             Run un-tuned v0.1 defaults (coldStart=24, no MAP refit)
+  --oracle              Measure 0%-noise oracle top-5 ceiling alongside main run
   --compare-policies    Run policy comparison table
   --markdown            Output full Markdown report
   --help                Show this help
@@ -49,27 +52,29 @@ $seed = isset($options['seed']) && is_string($options['seed']) ? $options['seed'
 $noise = isset($options['noise']) && is_string($options['noise']) ? (float) $options['noise'] : 0.05;
 $skips = isset($options['skips']) && is_string($options['skips']) ? (float) $options['skips'] : 0.05;
 $temp = isset($options['temp']) && is_string($options['temp']) ? (float) $options['temp'] : 0.35;
-$tuned = isset($options['tuned']);
+$specV1 = isset($options['spec-v1']);
+$oracle = isset($options['oracle']);
 $compare = isset($options['compare-policies']);
 $markdown = isset($options['markdown']);
 
-$settings = $tuned
+$settings = $specV1
     ? new Settings(
-        priorVariance: 1.5,
-        nonCorePriorVariance: 0.15,
-        likeWeight: 2.0,
-        superLikeWeight: 4.0,
-        dislikeWeight: 2.0,
-        measuredScale: 0.25,
-        learnShare: 0.50,
-        confirmShare: 0.35,
-        exploreShare: 0.15,
-        neutralMeanThreshold: 0.45,
-        neutralStdThreshold: 0.68,
+        priorVariance: 1.0,
+        nonCorePriorVariance: null,
+        likeWeight: 1.0,
+        superLikeWeight: 2.0,
+        dislikeWeight: 1.0,
+        measuredScale: 0.5,
+        coldStartSize: 24,
+        coldStartMinPerOption: 2,
+        neutralMeanThreshold: 0.35,
+        neutralStdThreshold: 0.72,
     )
     : Settings::defaults();
 
-$acquisition = $tuned ? new CoreInformationGainAcquisition(SyntheticTaxonomy::create()) : null;
+$acquisition = $specV1
+    ? new PredictiveVarianceAcquisition()
+    : new CoreInformationGainAcquisition(SyntheticTaxonomy::create());
 
 $runner = new SimulationRunner($settings);
 $report = $runner->run(
@@ -81,7 +86,9 @@ $report = $runner->run(
     skipRate: $skips,
     comparePolicies: $compare,
     acquisition: $acquisition,
-    focusUnclearCore: $tuned,
+    focusUnclearCore: ! $specV1,
+    refitPerRound: ! $specV1,
+    measureOracle: $oracle,
 );
 
 if ($markdown) {
@@ -90,17 +97,25 @@ if ($markdown) {
 }
 
 echo sprintf(
-    "Mode: %s | Users: %d | Library: %d | Converged: %.1f%% | Median Swipes: %.1f (IQR %.1f-%.1f) | Top-5 Precision: %.1f%% | Rolling Acc: %.1f%%\n",
-    $tuned ? 'tuned' : 'spec-defaults',
+    "Mode: %s | Users: %d | Library: %d | Converged: %.1f%% | Median Swipes: %.1f (IQR %.1f-%.1f, mean %.1f) | Top-5 Precision: %.1f%% | Rolling Acc: %.1f%%\n",
+    $specV1 ? 'spec-v1' : 'round2-defaults',
     $report->userCount,
     $report->librarySize,
     $report->convergenceRate * 100.0,
     $report->medianSwipes,
     $report->p25Swipes,
     $report->p75Swipes,
+    $report->meanSwipes,
     $report->meanTop5Precision * 100.0,
     $report->meanRollingAccuracy * 100.0,
 );
+
+if ($report->oracleConfirmExploreAccuracy !== null) {
+    echo sprintf("Oracle Confirm+Explore Accuracy Ceiling: %.1f%%\n", $report->oracleConfirmExploreAccuracy * 100.0);
+}
+if ($report->oracleZeroNoiseTop5Precision !== null) {
+    echo sprintf("Oracle Zero-Noise Top-5 Precision Ceiling: %.1f%%\n", $report->oracleZeroNoiseTop5Precision * 100.0);
+}
 
 if ($report->policyComparison !== []) {
     echo "\nPolicy Comparison:\n";

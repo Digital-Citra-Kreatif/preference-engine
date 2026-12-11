@@ -12,6 +12,7 @@ use TasteLab\PreferenceEngine\Feature\FeatureSpace;
 use TasteLab\PreferenceEngine\Model\FeatureOverride;
 use TasteLab\PreferenceEngine\Model\Posterior;
 use TasteLab\PreferenceEngine\Model\Verdict;
+use TasteLab\PreferenceEngine\Selection\SelectionRole;
 
 test('convergence assesses settled, neutral, unclear, accuracy, cap, mixed taste, skip penalty, and meter smoothing', function () {
     $space = new FeatureSpace([
@@ -90,6 +91,30 @@ test('convergence assesses settled, neutral, unclear, accuracy, cap, mixed taste
         ->and($badReport->lowInformativenessRounds)->toBe(1)
         ->and($badReport->meter)->toBeGreaterThanOrEqual(0.50 - $settings->meterMaxDrop)
         ->and($badReport->unclearCoreAttributes())->toBe(['style', 'density', 'type_scale']);
+});
+
+test('convergence rolling accuracy evaluates confirm and explore cards and excludes learn cards', function () {
+    $space = new FeatureSpace([
+        AttributeDefinition::score('density', 'layout', core: true),
+    ]);
+    $convergence = new Convergence;
+    $posterior = Posterior::initial($space);
+
+    $history = [];
+    // 10 learn cards that are ALL mispredicted (0% accuracy)
+    for ($i = 0; $i < 10; $i++) {
+        $history[] = new SwipeRecord(Verdict::Like, 0.2, 1, SelectionRole::Learn);
+    }
+    // 10 confirm/explore cards that are ALL correctly predicted (100% accuracy)
+    for ($i = 0; $i < 6; $i++) {
+        $history[] = new SwipeRecord(Verdict::Like, 0.85, 1, SelectionRole::Confirm);
+    }
+    for ($i = 0; $i < 4; $i++) {
+        $history[] = new SwipeRecord(Verdict::Dislike, 0.20, 1, SelectionRole::Explore);
+    }
+
+    $report = $convergence->assess($posterior, $space, $history);
+    expect($report->rollingAccuracy)->toBe(1.0);
 });
 
 test('profile exporter separates likes, dislikes, neutral, and unclear and applies overrides', function () {

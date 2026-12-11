@@ -33,7 +33,7 @@ final readonly class Selector
         private ?FeatureSpace $space = null,
     ) {
         $this->settings = $settings ?? Settings::defaults();
-        $this->acquisition = $acquisition ?? new PredictiveVarianceAcquisition;
+        $this->acquisition = $acquisition ?? new CoreInformationGainAcquisition($this->space);
         $this->model = new PreferenceModel($this->settings);
     }
 

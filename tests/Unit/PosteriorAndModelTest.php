@@ -8,6 +8,7 @@ use TasteLab\PreferenceEngine\Feature\FeatureSpace;
 use TasteLab\PreferenceEngine\Model\FeatureOverride;
 use TasteLab\PreferenceEngine\Model\Posterior;
 use TasteLab\PreferenceEngine\Model\PreferenceModel;
+use TasteLab\PreferenceEngine\Model\SwipeObservation;
 use TasteLab\PreferenceEngine\Model\Verdict;
 
 test('posterior initializes, serializes to json, inherits, and aligns across schema changes', function () {
@@ -93,10 +94,11 @@ test('preference model focused update masks out non-target features', function (
     $item = $space->encode(['type_primary' => 'serif', 'density' => 5.0]);
     $pFocused = $model->updateFocused($p0, $item, $space, Verdict::Like, ['typography']);
 
+    // Focused update leaves density and bias untouched
     expect($pFocused->meanOf('type_primary:serif'))->toBeGreaterThan(0.0)
-        ->and($pFocused->varianceOf('type_primary:serif'))->toBeLessThan(1.0)
+        ->and($pFocused->varianceOf('type_primary:serif'))->toBeLessThan(1.5)
         ->and($pFocused->meanOf('density'))->toBe(0.0)
-        ->and($pFocused->varianceOf('density'))->toBe(1.0)
+        ->and($pFocused->varianceOf('density'))->toBe(1.5)
         ->and($pFocused->meanOf(FeatureSpace::BIAS_FEATURE))->toBe(0.0)
         ->and($pFocused->varianceOf(FeatureSpace::BIAS_FEATURE))->toBe(1.0);
 });
@@ -127,4 +129,41 @@ test('preference model predicts calibrated probabilities and applies overrides',
         ->and($overridden->varianceOf('style:minimal'))->toBe(0.05)
         ->and($overridden->meanOf('density'))->toBe(0.0)
         ->and($overridden->varianceOf('density'))->toBe(0.05);
+});
+
+test('preference model refit computes order-invariant MAP and diagonal Laplace variances', function () {
+    $space = new FeatureSpace([
+        AttributeDefinition::choice('style', 'style', ['minimal', 'editorial', 'brutalist'], core: true),
+        AttributeDefinition::score('density', 'layout', core: true),
+    ]);
+    $model = new PreferenceModel;
+    $prior = Posterior::initial($space);
+
+    expect($model->refit($prior, [])->toArray())->toBe($prior->toArray());
+
+    $obs = [
+        new SwipeObservation($space->encode(['style' => 'editorial', 'density' => 1.0]), Verdict::SuperLike),
+        new SwipeObservation($space->encode(['style' => 'editorial', 'density' => 2.0]), Verdict::Like),
+        new SwipeObservation($space->encode(['style' => 'brutalist', 'density' => 5.0]), Verdict::Dislike),
+        new SwipeObservation($space->encode(['style' => 'minimal', 'density' => 4.0]), Verdict::Dislike),
+        new SwipeObservation($space->encode(['style' => 'minimal', 'density' => 3.0]), Verdict::Skip),
+    ];
+
+    // Online ADF update as warm start
+    $adf = $prior;
+    foreach ($obs as $o) {
+        $adf = $model->update($adf, $o->features, $o->verdict, $o->weight);
+    }
+
+    $refitCold = $model->refit($prior, $obs);
+    $refitWarm = $model->refit($prior, $obs, $adf);
+    $refitReversed = $model->refit($prior, array_reverse($obs));
+
+    expect($refitCold->meanOf('style:editorial'))->toBeGreaterThan($refitCold->meanOf('style:brutalist'))
+        ->and($refitCold->meanOf('density'))->toBeLessThan(0.0)
+        ->and($refitCold->varianceOf('style:editorial'))->toBeLessThan($prior->varianceOf('style:editorial'))
+        ->and($refitCold->meanOf('style:editorial'))->toEqualWithDelta($refitReversed->meanOf('style:editorial'), 1e-5)
+        ->and($refitCold->varianceOf('style:editorial'))->toEqualWithDelta($refitReversed->varianceOf('style:editorial'), 1e-5)
+        ->and($refitWarm->meanOf('style:editorial'))->toEqualWithDelta($refitCold->meanOf('style:editorial'), 1e-4)
+        ->and($refitWarm->varianceOf('style:editorial'))->toEqualWithDelta($refitCold->varianceOf('style:editorial'), 1e-4);
 });
