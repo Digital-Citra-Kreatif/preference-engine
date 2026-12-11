@@ -37,9 +37,10 @@ final readonly class Convergence
         $assessments = [];
         $coreTotal = 0;
         $coreSettled = 0;
+        $exposureCounts = $this->computeExposureCounts($space, $history);
 
         foreach ($space->modelAttributes() as $attr) {
-            $assessment = $this->assessAttribute($posterior, $space, $attr);
+            $assessment = $this->assessAttribute($posterior, $space, $attr, $exposureCounts);
             $assessments[] = $assessment;
 
             if ($attr->core) {
@@ -115,10 +116,13 @@ final readonly class Convergence
         );
     }
 
-    private function assessAttribute(Posterior $posterior, FeatureSpace $space, AttributeDefinition $attr): AttributeAssessment
+    /**
+     * @param  array<int, int>|null  $exposureCounts
+     */
+    private function assessAttribute(Posterior $posterior, FeatureSpace $space, AttributeDefinition $attr, ?array $exposureCounts): AttributeAssessment
     {
         if ($attr->kind === FeatureKind::Choice) {
-            return $this->assessChoiceAttribute($posterior, $space, $attr);
+            return $this->assessChoiceAttribute($posterior, $attr, $exposureCounts);
         }
 
         $idx = $posterior->indexOf($attr->key);
@@ -160,19 +164,30 @@ final readonly class Convergence
         );
     }
 
-    private function assessChoiceAttribute(Posterior $posterior, FeatureSpace $space, AttributeDefinition $attr): AttributeAssessment
+    /**
+     * @param  array<int, int>|null  $exposureCounts
+     */
+    private function assessChoiceAttribute(Posterior $posterior, AttributeDefinition $attr, ?array $exposureCounts): AttributeAssessment
     {
         $options = [];
         $maxAbsMean = 0.0;
         $stdSum = 0.0;
+        $maxVarRatio = 0.0;
+        $sumVarRatio = 0.0;
+        $minExposures = PHP_INT_MAX;
+
+        $priorVar = $attr->core
+            ? $this->settings->priorVariance
+            : ($this->settings->nonCorePriorVariance ?? $this->settings->priorVariance);
 
         foreach ($attr->options as $option) {
             $featureName = FeatureSpace::choiceFeatureName($attr->key, $option);
             $idx = $posterior->indexOf($featureName);
 
             $mean = $idx !== null ? $posterior->means[$idx] : 0.0;
-            $var = $idx !== null ? $posterior->variances[$idx] : $this->settings->priorVariance;
+            $var = $idx !== null ? $posterior->variances[$idx] : $priorVar;
             $std = sqrt($var);
+            $varRatio = $var / max(1e-12, $priorVar);
 
             $options[] = [
                 'option' => $option,
@@ -183,14 +198,23 @@ final readonly class Convergence
 
             $maxAbsMean = max($maxAbsMean, abs($mean));
             $stdSum += $std;
+            $maxVarRatio = max($maxVarRatio, $varRatio);
+            $sumVarRatio += $varRatio;
+
+            if ($exposureCounts !== null) {
+                $exp = $idx !== null ? ($exposureCounts[$idx] ?? 0) : 0;
+                $minExposures = min($minExposures, $exp);
+            }
         }
 
         usort($options, static fn (array $a, array $b): int => $b['mean'] <=> $a['mean']);
 
+        $optCount = count($options);
         $best = $options[0];
-        $avgStd = count($options) > 0 ? $stdSum / count($options) : sqrt($this->settings->priorVariance);
+        $avgStd = $optCount > 0 ? $stdSum / $optCount : sqrt($priorVar);
+        $meanVarRatio = $optCount > 0 ? $sumVarRatio / $optCount : 1.0;
 
-        if (count($options) === 1) {
+        if ($optCount === 1) {
             $confidence = Math::normalCdf(abs($best['mean']) / max(1e-6, $best['std']));
         } else {
             $runnerUp = $options[1];
@@ -199,12 +223,19 @@ final readonly class Convergence
             $confidence = Math::normalCdf($diffMean / max(1e-6, $diffStd));
         }
 
-        $isNeutral = $maxAbsMean <= $this->settings->neutralMeanThreshold
+        $isSettled = $confidence >= $this->settings->choiceSettledConfidenceThreshold;
+        $isZeroMeanNeutral = $maxAbsMean <= $this->settings->neutralMeanThreshold
             && $avgStd <= $this->settings->neutralStdThreshold;
 
+        $hasEnoughExposures = $maxVarRatio <= $this->settings->indifferentMaxVarianceRatio
+            && $meanVarRatio <= $this->settings->indifferentMeanVarianceRatio
+            && ($exposureCounts === null || $minExposures >= $this->settings->indifferentMinExposures);
+
+        $isIndifferent = ! $isSettled && ! $isZeroMeanNeutral && $hasEnoughExposures;
+
         $status = match (true) {
-            $confidence >= $this->settings->settledConfidenceThreshold => AttributeStatus::Settled,
-            $isNeutral => AttributeStatus::Neutral,
+            $isSettled => AttributeStatus::Settled,
+            $isZeroMeanNeutral || $isIndifferent => AttributeStatus::Neutral,
             default => AttributeStatus::Unclear,
         };
 
@@ -217,7 +248,34 @@ final readonly class Convergence
             topOption: $best['option'],
             mean: $best['mean'],
             std: $best['std'],
+            indifferent: $isIndifferent,
         );
+    }
+
+    /**
+     * @param  list<SwipeRecord>  $history
+     * @return array<int, int>|null
+     */
+    private function computeExposureCounts(FeatureSpace $space, array $history): ?array
+    {
+        $counts = array_fill(0, $space->dimension(), 0);
+        $hasAnyFeatures = false;
+        $threshold = $this->settings->choiceExposureFeatureThreshold;
+
+        foreach ($history as $record) {
+            if ($record->verdict === Verdict::Skip || $record->features === null) {
+                continue;
+            }
+
+            $hasAnyFeatures = true;
+            foreach ($record->features->values() as $idx => $val) {
+                if ($val >= $threshold) {
+                    $counts[$idx] = ($counts[$idx] ?? 0) + 1;
+                }
+            }
+        }
+
+        return $hasAnyFeatures ? $counts : null;
     }
 
     /**

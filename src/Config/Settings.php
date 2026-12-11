@@ -70,6 +70,13 @@ final readonly class Settings
         public float $exportNeutralMeanThreshold = 0.15,
         public float $exportConfidenceThreshold = 0.85,
         public float $strengthSaturation = 2.0,
+
+        // Choice settlement & indifference detection (Round 3)
+        public float $choiceSettledConfidenceThreshold = 0.85,
+        public int $indifferentMinExposures = 5,
+        public float $indifferentMaxVarianceRatio = 0.38,
+        public float $indifferentMeanVarianceRatio = 0.30,
+        public float $choiceExposureFeatureThreshold = 0.40,
     ) {
         if ($this->priorVariance <= 0.0 || $this->biasPriorVariance <= 0.0) {
             throw new InvalidArgumentException('Prior variances must be positive.');
@@ -152,6 +159,11 @@ final readonly class Settings
             exportNeutralMeanThreshold: self::floatVal($values, 'exportNeutralMeanThreshold', 0.15),
             exportConfidenceThreshold: self::floatVal($values, 'exportConfidenceThreshold', 0.85),
             strengthSaturation: self::floatVal($values, 'strengthSaturation', 2.0),
+            choiceSettledConfidenceThreshold: self::floatVal($values, 'choiceSettledConfidenceThreshold', 0.85),
+            indifferentMinExposures: self::intVal($values, 'indifferentMinExposures', 5),
+            indifferentMaxVarianceRatio: self::floatVal($values, 'indifferentMaxVarianceRatio', 0.38),
+            indifferentMeanVarianceRatio: self::floatVal($values, 'indifferentMeanVarianceRatio', 0.30),
+            choiceExposureFeatureThreshold: self::floatVal($values, 'choiceExposureFeatureThreshold', 0.40),
         );
     }
 
@@ -208,6 +220,11 @@ final readonly class Settings
             'exportNeutralMeanThreshold' => $this->exportNeutralMeanThreshold,
             'exportConfidenceThreshold' => $this->exportConfidenceThreshold,
             'strengthSaturation' => $this->strengthSaturation,
+            'choiceSettledConfidenceThreshold' => $this->choiceSettledConfidenceThreshold,
+            'indifferentMinExposures' => $this->indifferentMinExposures,
+            'indifferentMaxVarianceRatio' => $this->indifferentMaxVarianceRatio,
+            'indifferentMeanVarianceRatio' => $this->indifferentMeanVarianceRatio,
+            'choiceExposureFeatureThreshold' => $this->choiceExposureFeatureThreshold,
         ];
     }
 

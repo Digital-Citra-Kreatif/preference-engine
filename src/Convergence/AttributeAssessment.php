@@ -17,5 +17,6 @@ final readonly class AttributeAssessment
         public ?string $topOption,
         public float $mean,
         public float $std,
+        public bool $indifferent = false,
     ) {}
 }
