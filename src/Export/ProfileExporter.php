@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TasteLab\PreferenceEngine\Export;
 
 use TasteLab\PreferenceEngine\Config\Settings;
+use TasteLab\PreferenceEngine\Convergence\ConvergenceReport;
 use TasteLab\PreferenceEngine\Feature\AttributeDefinition;
 use TasteLab\PreferenceEngine\Feature\FeatureKind;
 use TasteLab\PreferenceEngine\Feature\FeatureSpace;
@@ -36,12 +37,20 @@ final readonly class ProfileExporter
         Posterior $posterior,
         FeatureSpace $space,
         array $overrides = [],
+        ?ConvergenceReport $convergence = null,
     ): ProfileData {
         $effective = $this->model->applyOverrides($posterior, $overrides);
 
         $overrideByFeature = [];
         foreach ($overrides as $override) {
             $overrideByFeature[$override->feature] = $override;
+        }
+
+        $indifferentFromReport = [];
+        if ($convergence !== null) {
+            foreach ($convergence->attributes as $assessment) {
+                $indifferentFromReport[$assessment->attributeKey] = $assessment->indifferent;
+            }
         }
 
         $likes = [];
@@ -55,6 +64,7 @@ final readonly class ProfileExporter
                     $effective,
                     $attr,
                     $overrideByFeature,
+                    $indifferentFromReport[$attr->key] ?? null,
                     $likes,
                     $dislikes,
                     $neutral,
@@ -104,6 +114,7 @@ final readonly class ProfileExporter
         Posterior $effective,
         AttributeDefinition $attr,
         array $overrideByFeature,
+        ?bool $reportIndifferent,
         array &$likes,
         array &$dislikes,
         array &$neutral,
@@ -112,15 +123,22 @@ final readonly class ProfileExporter
         $options = [];
         $maxAbsMean = 0.0;
         $stdSum = 0.0;
+        $maxVarRatio = 0.0;
+        $sumVarRatio = 0.0;
         $hasPositiveLike = false;
         $allNeutralOverrides = true;
+
+        $priorVar = $attr->core
+            ? $this->settings->priorVariance
+            : ($this->settings->nonCorePriorVariance ?? $this->settings->priorVariance);
 
         foreach ($attr->options as $option) {
             $featureName = FeatureSpace::choiceFeatureName($attr->key, $option);
             $idx = $effective->indexOf($featureName);
             $mean = $idx !== null ? $effective->means[$idx] : 0.0;
-            $var = $idx !== null ? $effective->variances[$idx] : $this->settings->priorVariance;
+            $var = $idx !== null ? $effective->variances[$idx] : $priorVar;
             $std = sqrt($var);
+            $varRatio = $var / max(1e-12, $priorVar);
             $confidence = Math::normalCdf(abs($mean) / max(1e-6, $std));
             $override = $overrideByFeature[$featureName] ?? null;
 
@@ -139,6 +157,8 @@ final readonly class ProfileExporter
 
             $maxAbsMean = max($maxAbsMean, abs($mean));
             $stdSum += $std;
+            $maxVarRatio = max($maxVarRatio, $varRatio);
+            $sumVarRatio += $varRatio;
 
             $isOverriddenPolar = $override !== null && $override->direction !== OverrideDirection::Neutral;
             $isConfidentPolar = $confidence >= $this->settings->exportConfidenceThreshold
@@ -171,15 +191,31 @@ final readonly class ProfileExporter
             ? $best['confidence']
             : Math::normalCdf(($best['mean'] - $options[1]['mean']) / max(1e-6, sqrt($best['var'] + $options[1]['var'])));
 
-        $avgStd = count($options) > 0 ? $stdSum / count($options) : sqrt($this->settings->priorVariance);
+        $optCount = count($options);
+        $avgStd = $optCount > 0 ? $stdSum / $optCount : sqrt($priorVar);
+        $meanVarRatio = $optCount > 0 ? $sumVarRatio / $optCount : 1.0;
+
         $isNeutral = $allNeutralOverrides || (
             $maxAbsMean <= $this->settings->exportNeutralMeanThreshold
             && $avgStd <= $this->settings->neutralStdThreshold
         );
 
-        if (! $hasPositiveLike && $groupConfidence < $this->settings->exportConfidenceThreshold) {
+        $isIndifferent = $reportIndifferent ?? (
+            ! $isNeutral
+            && $maxVarRatio <= $this->settings->indifferentMaxVarianceRatio
+            && $meanVarRatio <= $this->settings->indifferentMeanVarianceRatio
+        );
+
+        if (! $hasPositiveLike && $groupConfidence < $this->settings->choiceSettledConfidenceThreshold) {
             if ($isNeutral) {
-                $neutral[] = new NeutralAttribute($attr->key, 1.0 - $maxAbsMean);
+                $neutral[] = new NeutralAttribute($attr->key, 1.0 - $maxAbsMean, indifferent: false);
+            } elseif ($isIndifferent) {
+                $neutral[] = new NeutralAttribute(
+                    $attr->key,
+                    $groupConfidence,
+                    'No clear winner after sufficient exposures (indifferent).',
+                    indifferent: true,
+                );
             } else {
                 $unclear[] = new UnclearAttribute($attr->key, $groupConfidence);
             }

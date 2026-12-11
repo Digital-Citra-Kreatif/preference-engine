@@ -176,7 +176,7 @@ final readonly class SimulationRunner
      * @param  array<string, float>  $qualityScores
      * @param  array<string, int>  $clusterAssignments
      * @return array{
-     *     userResults: list<array{name: string, converged: bool, capped: bool, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float}>,
+     *     userResults: list<array{name: string, converged: bool, capped: bool, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float, indifferent_core_count: int}>,
      *     meterCalibration: array<string, array{bucket: string, count: int, mean_meter: float, mean_accuracy: float, mean_settled: float, mean_top5_precision: float}>,
      *     oracleConfirmExploreAccuracy: float
      * }
@@ -272,7 +272,7 @@ final readonly class SimulationRunner
                 $observations[] = new SwipeObservation($item->features(), $verdict);
 
                 $recordRole = $isColdStartQueue ? null : $entry->role;
-                $history[] = new SwipeRecord($verdict, $pred->probability, $roundNumber, $recordRole);
+                $history[] = new SwipeRecord($verdict, $pred->probability, $roundNumber, $recordRole, $item->features());
 
                 if (! $verdict->isSkip() && ($recordRole === SelectionRole::Confirm || $recordRole === SelectionRole::Explore)) {
                     $oracleP = Math::sigmoid($item->features()->dot($user->trueWeights) / max(0.05, $user->temperature));
@@ -306,6 +306,11 @@ final readonly class SimulationRunner
                 $report = $convergence->assess($posterior, $space, $history, $previousMeter);
             }
 
+            $indiffCount = count(array_filter(
+                $report->attributes,
+                static fn ($a): bool => $a->core && $a->indifferent,
+            ));
+
             $userResults[] = [
                 'name' => $user->name,
                 'converged' => $report->converged,
@@ -314,6 +319,7 @@ final readonly class SimulationRunner
                 'top5_precision' => self::topKPrecision($user, $posterior, $space, 5),
                 'rolling_accuracy' => $report->rollingAccuracy,
                 'core_settled_share' => $report->coreSettledShare,
+                'indifferent_core_count' => $indiffCount,
             ];
         }
 

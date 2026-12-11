@@ -10,6 +10,7 @@ final readonly class NeutralAttribute
         public string $attribute,
         public float $confidence,
         public string $note = 'No strong preference detected.',
+        public bool $indifferent = false,
     ) {}
 
     /**
@@ -21,6 +22,7 @@ final readonly class NeutralAttribute
             'attribute' => $this->attribute,
             'confidence' => $this->confidence,
             'note' => $this->note,
+            'indifferent' => $this->indifferent,
         ];
     }
 }

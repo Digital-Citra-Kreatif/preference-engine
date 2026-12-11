@@ -7,7 +7,7 @@ namespace TasteLab\PreferenceEngine\Simulation;
 final readonly class SimulationReport
 {
     /**
-     * @param  list<array{name: string, converged: bool, capped: bool, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float}>  $userResults
+     * @param  list<array{name: string, converged: bool, capped: bool, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float, indifferent_core_count: int}>  $userResults
      * @param  array<string, array{bucket: string, count: int, mean_meter: float, mean_accuracy: float, mean_settled: float, mean_top5_precision: float}>  $meterCalibration
      * @param  array<string, array{policy: string, median_swipes: float, mean_swipes: float, convergence_rate: float, mean_top5_precision: float}>  $policyComparison
      */
@@ -31,14 +31,25 @@ final readonly class SimulationReport
 
     public function toMarkdown(): string
     {
+        $early = array_values(array_filter($this->userResults, static fn (array $r): bool => $r['swipes'] <= 60));
+        $late = array_values(array_filter($this->userResults, static fn (array $r): bool => $r['swipes'] > 60));
+        $convUsers = array_values(array_filter($this->userResults, static fn (array $r): bool => $r['converged']));
+        $capUsers = array_values(array_filter($this->userResults, static fn (array $r): bool => ! $r['converged']));
+        $meanPrec = static fn (array $rows): float => $rows === []
+            ? 0.0
+            : array_sum(array_map(static fn (array $r): float => $r['top5_precision'], $rows)) / count($rows);
+        $totalIndiff = array_sum(array_map(static fn (array $r): int => $r['indifferent_core_count'], $this->userResults));
+
         $lines = [
             '# Preference Engine Simulation Report',
             '',
             '- **Library size**: '.$this->librarySize.' synthetic items (clustered 32-dim embeddings, 71 in-model features)',
             '- **Users simulated**: '.$this->userCount.' (5 named personas + '.max(0, $this->userCount - 5).' random users)',
-            '- **Convergence rate**: '.sprintf('%.1f%%', $this->convergenceRate * 100.0),
+            '- **Convergence rate**: '.sprintf('%.1f%%', $this->convergenceRate * 100.0).' ('.$totalIndiff.' core choice attributes resolved via indifference across sessions)',
             '- **Swipes to convergence**: median **'.sprintf('%.1f', $this->medianSwipes).'** (IQR '.sprintf('%.1f', $this->p25Swipes).'–'.sprintf('%.1f', $this->p75Swipes).', mean '.sprintf('%.1f', $this->meanSwipes).')',
             '- **Top-5 liked feature precision**: mean **'.sprintf('%.1f%%', $this->meanTop5Precision * 100.0).'** (median '.sprintf('%.1f%%', $this->medianTop5Precision * 100.0).')',
+            sprintf('- **Early vs late precision**: `<= 60` swipes (n=%d) = **%.1f%%** | `> 60` swipes (n=%d) = **%.1f%%**', count($early), $meanPrec($early) * 100.0, count($late), $meanPrec($late) * 100.0),
+            sprintf('- **Converged vs capped precision**: converged (n=%d) = **%.1f%%** | capped (n=%d) = **%.1f%%**', count($convUsers), $meanPrec($convUsers) * 100.0, count($capUsers), $meanPrec($capUsers) * 100.0),
             '- **Final rolling predictive accuracy (confirm + explore)**: '.sprintf('%.1f%%', $this->meanRollingAccuracy * 100.0),
         ];
 
