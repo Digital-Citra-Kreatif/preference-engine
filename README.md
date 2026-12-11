@@ -31,13 +31,13 @@ Items, features, and groups are completely domain-agnostic — the library has n
 
 4. **Convergence (`Convergence`)**
    - For scalar features (`score`/`tag`/`measured`), confidence is $\Phi(|\mu|/\sigma)$.
-   - For `choice` groups, confidence is $P(\text{best option} > \text{runner-up}) = \Phi\left(\frac{\mu_1 - \mu_2}{\sqrt{\sigma_1^2 + \sigma_2^2}}\right)$.
-   - An attribute is **resolved** when confidence $\ge 0.85$ or when it is confidently **neutral** ($|\mu| \le 0.45$ and $\sigma \le 0.68$).
+   - For `choice` groups sorted descending ($\mu_{(1)} \ge \mu_{(2)} \ge \dots \ge \mu_{(K)}$), confidence is $P(\text{top} > \text{second}) = \Phi\left(\frac{\mu_{(1)} - \mu_{(2)}}{\sqrt{\sigma_{(1)}^2 + \sigma_{(2)}^2}}\right) \ge 0.85$ (`choiceSettledConfidenceThreshold`). Disliked options $(3)\dots(K)$ do not need ordering among themselves.
+   - An attribute is **resolved** when settled by confidence, confidently **neutral** ($|\mu| \le 0.45$ and $\sigma \le 0.68$), or — for a `choice` group — marked **indifferent** (`indifferent = true`) after sufficient exposures across all options (`var / priorVar <= 0.38`, group mean `var / priorVar <= 0.30`, and `>= 5` exposures per option when `SwipeRecord::$features` is provided) without top-vs-runner-up separation.
    - **Predictive accuracy**: `rollingAccuracy` over the last `15` non-skip swipes evaluates **confirm** and **explore** cards (excluding `learn` boundary cards near `p = 0.5`, with fallback to non-learn cards if no confirm/explore cards exist yet).
    - **Converged** when `nonSkipSwipes >= 30`, $\ge 80\%$ of core attributes are resolved, and `rollingAccuracy >= 0.75`. Caps at `80` total swipes and flags `mixed_taste` if accuracy stays $< 0.60$ after `50` swipes.
 
 5. **Profile export & overrides (`ProfileExporter`, `FeatureOverride`)**
-   Applies manual overrides (`Like`/`Dislike` sets mean to $\pm\text{strength}$ and variance to `0.05`; `Neutral` sets mean `0` and variance `0.05`), then categorizes all model attributes into sorted `likes`, `dislikes`, `neutral`, and `unclear`, returning the `effectivePosterior` for downstream generation or cross-project inheritance (`Posterior::inherit()`).
+   Applies manual overrides (`Like`/`Dislike` sets mean to $\pm\text{strength}$ and variance to `0.05`; `Neutral` sets mean `0` and variance `0.05`), then categorizes all model attributes into sorted `likes`, `dislikes`, `neutral` (exposing `NeutralAttribute::$indifferent` for exposure-resolved indifferent choice groups), and `unclear`, returning the `effectivePosterior` for downstream generation or cross-project inheritance (`Posterior::inherit()`).
 
 ---
 
@@ -130,11 +130,11 @@ composer analyse    # PHPStan level 8 static analysis
 ### Simulation CLI (`bin/simulate`)
 
 ```sh
-# Round 2 defaults (50 users, 2,000 items, 5% flips, 5% skips, oracle ceiling & policy comparison)
+# Round 3 defaults (50 users, 2,000 items, 5% flips, 5% skips, oracle ceiling & policy comparison)
 php bin/simulate --users=50 --items=2000 --oracle --compare-policies
 
 # Legacy v0.1 un-tuned spec defaults for comparison
 php bin/simulate --users=50 --items=2000 --spec-v1 --compare-policies
 ```
 
-See [docs/simulation.md](docs/simulation.md) for the before/after Round 2 benchmark results, oracle ceilings, meter calibration, and policy comparison.
+See [docs/simulation.md](docs/simulation.md) for the before/after v0.1 → Round 2 → Round 3 benchmark results, choice settlement/indifference maths, oracle ceilings, meter calibration, policy comparison, and the precision-vs-swipes trade-off curve.
