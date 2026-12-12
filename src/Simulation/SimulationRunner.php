@@ -8,7 +8,9 @@ use Random\Randomizer;
 use TasteLab\PreferenceEngine\Config\Settings;
 use TasteLab\PreferenceEngine\Contracts\Item;
 use TasteLab\PreferenceEngine\Convergence\Convergence;
+use TasteLab\PreferenceEngine\Convergence\StopReason;
 use TasteLab\PreferenceEngine\Convergence\SwipeRecord;
+use TasteLab\PreferenceEngine\Evaluation\EvidenceEngine;
 use TasteLab\PreferenceEngine\Feature\FeatureSpace;
 use TasteLab\PreferenceEngine\Model\Posterior;
 use TasteLab\PreferenceEngine\Model\PreferenceModel;
@@ -176,7 +178,7 @@ final readonly class SimulationRunner
      * @param  array<string, float>  $qualityScores
      * @param  array<string, int>  $clusterAssignments
      * @return array{
-     *     userResults: list<array{name: string, converged: bool, capped: bool, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float, indifferent_core_count: int}>,
+     *     userResults: list<array{name: string, converged: bool, capped: bool, stop_reason: string, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float, indifferent_core_count: int}>,
      *     meterCalibration: array<string, array{bucket: string, count: int, mean_meter: float, mean_accuracy: float, mean_settled: float, mean_top5_precision: float}>,
      *     oracleConfirmExploreAccuracy: float
      * }
@@ -198,6 +200,7 @@ final readonly class SimulationRunner
         $coldStart = new ColdStart($this->settings);
         $selector = new Selector($this->settings, $acquisition, $space);
         $convergence = new Convergence($this->settings);
+        $engine = new EvidenceEngine($this->settings);
 
         $userResults = [];
         $calibrationBuckets = [
@@ -231,12 +234,14 @@ final readonly class SimulationRunner
             $isColdStartQueue = true;
 
             $report = $convergence->assess($posterior, $space, $history, $previousMeter);
+            $poolExhausted = false;
 
             while (! $report->shouldConclude()) {
                 if ($queue === []) {
                     if ($refitPerRound && $observations !== []) {
-                        $posterior = $model->refit($prior, $observations, $posterior);
-                        $report = $convergence->assess($posterior, $space, $history, $previousMeter);
+                        $outcome = $engine->apply($prior, $posterior, $space, $observations, $history, $previousMeter, refit: true);
+                        $posterior = $outcome->posterior;
+                        $report = $outcome->report;
                         $previousMeter = $report->meter;
                         if ($report->shouldConclude()) {
                             break;
@@ -258,6 +263,8 @@ final readonly class SimulationRunner
                         : $selector->nextRoundDetailed($posterior, $library, $seen, $roundPolicy, $rng, $clusterAssignments);
 
                     if ($queue === []) {
+                        $poolExhausted = true;
+
                         break;
                     }
                 }
@@ -269,9 +276,8 @@ final readonly class SimulationRunner
                 $pred = $model->predict($posterior, $item->features());
                 $verdict = $user->swipe($item, $rng);
                 $posterior = $model->update($posterior, $item->features(), $verdict);
-                $observations[] = new SwipeObservation($item->features(), $verdict);
-
                 $recordRole = $isColdStartQueue ? null : $entry->role;
+                $observations[] = new SwipeObservation($item->features(), $verdict, role: $recordRole, round: $roundNumber, predictedProbability: $pred->probability, sequence: count($history));
                 $history[] = new SwipeRecord($verdict, $pred->probability, $roundNumber, $recordRole, $item->features());
 
                 if (! $verdict->isSkip() && ($recordRole === SelectionRole::Confirm || $recordRole === SelectionRole::Explore)) {
@@ -301,10 +307,21 @@ final readonly class SimulationRunner
                 }
             }
 
-            if ($refitPerRound && $observations !== []) {
-                $posterior = $model->refit($prior, $observations, $posterior);
-                $report = $convergence->assess($posterior, $space, $history, $previousMeter);
-            }
+            // Final assessment through the same engine the app uses: refit
+            // first, then derive the real stop reason from the refitted
+            // posterior (never label every non-converged user "capped").
+            $outcome = $engine->finalAssess(
+                $prior,
+                $posterior,
+                $space,
+                $refitPerRound ? $observations : [],
+                $history,
+                $previousMeter,
+                trigger: $poolExhausted ? StopReason::PoolExhausted : null,
+            );
+            $posterior = $outcome->posterior;
+            $report = $outcome->report;
+            $stopReason = $outcome->stopReason ?? StopReason::Manual;
 
             $indiffCount = count(array_filter(
                 $report->attributes,
@@ -313,8 +330,9 @@ final readonly class SimulationRunner
 
             $userResults[] = [
                 'name' => $user->name,
-                'converged' => $report->converged,
-                'capped' => $report->capped,
+                'converged' => $stopReason === StopReason::Converged,
+                'capped' => $stopReason === StopReason::Cap,
+                'stop_reason' => $stopReason->value,
                 'swipes' => $report->totalSwipes,
                 'top5_precision' => self::topKPrecision($user, $posterior, $space, 5),
                 'rolling_accuracy' => $report->rollingAccuracy,

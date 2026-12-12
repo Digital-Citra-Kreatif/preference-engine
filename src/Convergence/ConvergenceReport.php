@@ -24,6 +24,7 @@ final readonly class ConvergenceReport
         public float $rollingAccuracy,
         public int $lowInformativenessRounds,
         public array $attributes,
+        public ?StopReason $stopReason = null,
     ) {}
 
     public function shouldConclude(): bool

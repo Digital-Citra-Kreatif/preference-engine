@@ -113,6 +113,7 @@ final readonly class Convergence
             rollingAccuracy: $rollingAccuracy,
             lowInformativenessRounds: $lowInfoRounds,
             attributes: $assessments,
+            stopReason: $converged ? StopReason::Converged : ($capped ? StopReason::Cap : null),
         );
     }
 
@@ -227,9 +228,14 @@ final readonly class Convergence
         $isZeroMeanNeutral = $maxAbsMean <= $this->settings->neutralMeanThreshold
             && $avgStd <= $this->settings->neutralStdThreshold;
 
-        $hasEnoughExposures = $maxVarRatio <= $this->settings->indifferentMaxVarianceRatio
+        // Minimum-exposure rule is never bypassed: a missing/empty exposure
+        // history (e.g. legacy records without feature vectors) means zero
+        // exposures, so an option can never look resolved by indifference
+        // until every option was actually shown enough times.
+        $hasEnoughExposures = $exposureCounts !== null
+            && $maxVarRatio <= $this->settings->indifferentMaxVarianceRatio
             && $meanVarRatio <= $this->settings->indifferentMeanVarianceRatio
-            && ($exposureCounts === null || $minExposures >= $this->settings->indifferentMinExposures);
+            && $minExposures >= $this->settings->indifferentMinExposures;
 
         $isIndifferent = ! $isSettled && ! $isZeroMeanNeutral && $hasEnoughExposures;
 
@@ -253,13 +259,17 @@ final readonly class Convergence
     }
 
     /**
+     * Exposure is exposure: every non-skip card the user was shown counts
+     * toward the minimum-exposure rule regardless of selection role.
+     * Records without a feature vector contribute zero exposures (never a
+     * bypass), so the result is always a counts array, possibly all zero.
+     *
      * @param  list<SwipeRecord>  $history
-     * @return array<int, int>|null
+     * @return array<int, int>
      */
-    private function computeExposureCounts(FeatureSpace $space, array $history): ?array
+    private function computeExposureCounts(FeatureSpace $space, array $history): array
     {
         $counts = array_fill(0, $space->dimension(), 0);
-        $hasAnyFeatures = false;
         $threshold = $this->settings->choiceExposureFeatureThreshold;
 
         foreach ($history as $record) {
@@ -267,7 +277,10 @@ final readonly class Convergence
                 continue;
             }
 
-            $hasAnyFeatures = true;
+            if ($record->features->featureSpaceHash !== $space->hash()) {
+                continue;
+            }
+
             foreach ($record->features->values() as $idx => $val) {
                 if ($val >= $threshold) {
                     $counts[$idx] = ($counts[$idx] ?? 0) + 1;
@@ -275,7 +288,7 @@ final readonly class Convergence
             }
         }
 
-        return $hasAnyFeatures ? $counts : null;
+        return $counts;
     }
 
     /**
@@ -287,8 +300,14 @@ final readonly class Convergence
             return 0.0;
         }
 
-        // Evaluate predictive accuracy on confirm and explore cards (not learn boundary cards).
-        // Fall back to all non-learn records when no confirm/explore cards have been recorded yet.
+        // Decision: learning-role cards do NOT count toward rolling accuracy
+        // when any confirm/explore cards exist — they are deliberately
+        // difficult boundary probes, so including them depresses accuracy
+        // and falsely reads as mixed taste. Fall back to all non-learn
+        // records (including legacy role-less records) only when no
+        // confirm/explore cards have been recorded yet. Live, replay,
+        // comment and simulation paths all pass the persisted role, so
+        // this rule applies identically everywhere.
         $confirmExplore = [];
         $nonLearn = [];
 

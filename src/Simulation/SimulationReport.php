@@ -7,7 +7,7 @@ namespace TasteLab\PreferenceEngine\Simulation;
 final readonly class SimulationReport
 {
     /**
-     * @param  list<array{name: string, converged: bool, capped: bool, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float, indifferent_core_count: int}>  $userResults
+     * @param  list<array{name: string, converged: bool, capped: bool, stop_reason?: string, swipes: int, top5_precision: float, rolling_accuracy: float, core_settled_share: float, indifferent_core_count: int}>  $userResults
      * @param  array<string, array{bucket: string, count: int, mean_meter: float, mean_accuracy: float, mean_settled: float, mean_top5_precision: float}>  $meterCalibration
      * @param  array<string, array{policy: string, median_swipes: float, mean_swipes: float, convergence_rate: float, mean_top5_precision: float}>  $policyComparison
      */
@@ -33,8 +33,13 @@ final readonly class SimulationReport
     {
         $early = array_values(array_filter($this->userResults, static fn (array $r): bool => $r['swipes'] <= 60));
         $late = array_values(array_filter($this->userResults, static fn (array $r): bool => $r['swipes'] > 60));
-        $convUsers = array_values(array_filter($this->userResults, static fn (array $r): bool => $r['converged']));
-        $capUsers = array_values(array_filter($this->userResults, static fn (array $r): bool => ! $r['converged']));
+        $convUsers = array_values(array_filter($this->userResults, static fn (array $r): bool => ($r['stop_reason'] ?? null) === 'converged' || ($r['stop_reason'] ?? null) === null && $r['converged']));
+        $stopReasonCounts = [];
+        foreach ($this->userResults as $row) {
+            $reason = $row['stop_reason'] ?? ($row['converged'] ? 'converged' : 'cap');
+            $stopReasonCounts[$reason] = ($stopReasonCounts[$reason] ?? 0) + 1;
+        }
+        ksort($stopReasonCounts);
         $meanPrec = static fn (array $rows): float => $rows === []
             ? 0.0
             : array_sum(array_map(static fn (array $r): float => $r['top5_precision'], $rows)) / count($rows);
@@ -49,7 +54,8 @@ final readonly class SimulationReport
             '- **Swipes to convergence**: median **'.sprintf('%.1f', $this->medianSwipes).'** (IQR '.sprintf('%.1f', $this->p25Swipes).'–'.sprintf('%.1f', $this->p75Swipes).', mean '.sprintf('%.1f', $this->meanSwipes).')',
             '- **Top-5 liked feature precision**: mean **'.sprintf('%.1f%%', $this->meanTop5Precision * 100.0).'** (median '.sprintf('%.1f%%', $this->medianTop5Precision * 100.0).')',
             sprintf('- **Early vs late precision**: `<= 60` swipes (n=%d) = **%.1f%%** | `> 60` swipes (n=%d) = **%.1f%%**', count($early), $meanPrec($early) * 100.0, count($late), $meanPrec($late) * 100.0),
-            sprintf('- **Converged vs capped precision**: converged (n=%d) = **%.1f%%** | capped (n=%d) = **%.1f%%**', count($convUsers), $meanPrec($convUsers) * 100.0, count($capUsers), $meanPrec($capUsers) * 100.0),
+            sprintf('- **Converged precision**: converged (n=%d) = **%.1f%%**', count($convUsers), $meanPrec($convUsers) * 100.0),
+            '- **Stop reasons**: '.implode(', ', array_map(static fn (string $reason, int $n): string => "{$reason}={$n}", array_keys($stopReasonCounts), array_values($stopReasonCounts))),
             '- **Final rolling predictive accuracy (confirm + explore)**: '.sprintf('%.1f%%', $this->meanRollingAccuracy * 100.0),
         ];
 
@@ -122,7 +128,7 @@ final readonly class SimulationReport
             $lines[] = sprintf(
                 '| %s | %s | %d | %.1f%% | %.1f%% | %.1f%% |',
                 $row['name'],
-                $row['converged'] ? 'yes' : 'no (capped)',
+                $row['converged'] ? 'yes' : 'no ('.($row['stop_reason'] ?? 'cap').')',
                 $row['swipes'],
                 $row['top5_precision'] * 100.0,
                 $row['rolling_accuracy'] * 100.0,
